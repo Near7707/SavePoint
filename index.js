@@ -31,7 +31,7 @@ const KEEP_KEY = 'savepointKeep';
 // a value made for that one release. SillyTavern's own save takes it to the file; a later read that finds the same value on the same
 // message knows the file's "not hidden" is this release (not another device's), see releasedOf.
 const LIVE_KEY = 'savepointLive';
-const VERSION = '0.7.5-a19';
+const VERSION = '0.7.5-a20';
 
 const ctx = () => SillyTavern.getContext();
 const clone = v => structuredClone(v);
@@ -6526,9 +6526,12 @@ function openLootDialog(parts = null) {
     document.querySelector('#sp_loot_dialog')?.remove();
     const source = i => ({ room: roomKey(), hash: fingerprint(chat()[i]) });
     const full = i => msgText(chat()[i]);
+    // v0.7.5-a20: a reply shown through a translator opens on the translation, with a switch to the original.
+    // Each side keeps its own edits; submitting takes the side on screen (prepareLoot accepts either).
+    const pickWhole = i => { const view = viewText(chat()[i]); return { index: i, text: view || full(i), sides: view ? { view, orig: full(i) } : null, side: view ? 'view' : 'orig', source: source(i) }; };
     const rows = t => Math.min(9, Math.max(2, Math.ceil(t.length / 32) + 1));
     const sel = picked.map(p => ({ index: p.index, text: p.text.trim(), source: source(p.index) }));
-    const whole = { index: start, text: full(start), source: source(start) };
+    const whole = pickWhole(start);
     let tab = sel.length ? 'sel' : 'full';
     const theme = settings().theme in THEMES ? settings().theme : 'jrpg';
     const dialog = document.createElement('dialog');
@@ -6537,12 +6540,14 @@ function openLootDialog(parts = null) {
     const selHtml = () => `<p class="sp-dim">${sel.length > 1 ? `선택이 메시지 ${sel.length}개에 걸쳐 있어서 메시지별로 나눠 담아요.` : '선택한 구절을 담아요. 고쳐서 담을 수도 있어요.'}</p>` +
         sel.map((b, k) => `<div class="sp-loot-part"><div class="sp-loot-head"><b>#${b.index}</b></div>
             <textarea name="excerpt" data-k="${k}" rows="${rows(b.text)}" required>${esc(b.text)}</textarea></div>`).join('');
-    const fullHtml = () => `<p class="sp-dim">${sel.length ? '선택한 메시지의 원문 전체예요.' : '가장 최근 AI 답변이에요.'} ◀ ▶로 다른 답변을 고르거나, 필요한 부분만 남겨 주세요.</p>
-        <div class="sp-loot-part"><div class="sp-loot-head"><b>#${whole.index}</b><span class="sp-loot-nav">
+    const fullHtml = () => `<p class="sp-dim">${!whole.sides ? (sel.length ? '선택한 메시지의 원문 전체예요.' : '가장 최근 AI 답변이에요.')
+            : whole.side === 'view' ? '화면에 보이는 번역문이에요. [원문]으로 바꿔 볼 수 있어요.' : '번역 전 원문이에요.'} ◀ ▶로 다른 답변을 고르거나, 필요한 부분만 남겨 주세요.</p>
+        <div class="sp-loot-part"><div class="sp-loot-head"><b>#${whole.index}</b>${whole.sides ? `<span class="sp-loot-side">
+        <button type="button" class="sp-btn sp-mini${whole.side === 'view' ? ' sp-primary' : ''}" data-side="view" aria-pressed="${whole.side === 'view'}">번역문</button><button type="button" class="sp-btn sp-mini${whole.side === 'orig' ? ' sp-primary' : ''}" data-side="orig" aria-pressed="${whole.side === 'orig'}">원문</button></span>` : ''}<span class="sp-loot-nav">
         <button type="button" class="sp-btn sp-mini sp-loot-prev" title="이전 AI 답변">◀</button><button type="button" class="sp-btn sp-mini sp-loot-next" title="다음 AI 답변">▶</button></span></div>
         <textarea name="excerpt" data-k="full" rows="9" required>${esc(whole.text)}</textarea></div>`;
     dialog.innerHTML = `<form><div class="sp-loot-title">💎 루팅</div>
-        ${sel.length ? `<div class="sp-tabs sp-loot-tabs"><button type="button" class="sp-tab" data-tab="sel">선택한 구절 <em>${sel.length}</em></button><button type="button" class="sp-tab" data-tab="full">원문 전체</button></div>` : ''}
+        ${sel.length ? `<div class="sp-tabs sp-loot-tabs"><button type="button" class="sp-tab" data-tab="sel">선택한 구절 <em>${sel.length}</em></button><button type="button" class="sp-tab" data-tab="full">답변 전체</button></div>` : ''}
         <div class="sp-loot-body"></div>
         <label class="sp-loot-note">메모 (선택)<input name="note" type="text" placeholder="왜 중요한지 적어 주세요"></label>
         <p class="sp-dim sp-loot-hint">다음 세이브 때 반영해요.</p>
@@ -6552,12 +6557,19 @@ function openLootDialog(parts = null) {
         body.innerHTML = tab === 'sel' ? selHtml() : fullHtml();
         dialog.querySelectorAll('.sp-loot-tabs .sp-tab').forEach(t => t.classList.toggle('sp-active', t.getAttribute('data-tab') === tab));
         body.querySelectorAll('textarea').forEach(t => {
-            t.oninput = () => { const k = t.getAttribute('data-k'); (k === 'full' ? whole : sel[Number(k)]).text = t.value; };
+            t.oninput = () => {
+                const k = t.getAttribute('data-k');
+                if (k !== 'full') { sel[Number(k)].text = t.value; return; }
+                whole.text = t.value; if (whole.sides) whole.sides[whole.side] = t.value;
+            };
+        });
+        body.querySelectorAll('.sp-loot-side [data-side]').forEach(b => {
+            b.onclick = () => { const side = b.getAttribute('data-side'); if (side === whole.side) return; whole.side = side; whole.text = whole.sides[side]; draw(); };
         });
         const go = step => () => {
             const i = nearLootable(whole.index + step, step);
             if (i < 0) return;
-            Object.assign(whole, { index: i, text: full(i), source: source(i) }); draw();
+            Object.assign(whole, pickWhole(i)); draw();
         };
         const prev = body.querySelector('.sp-loot-prev'), next = body.querySelector('.sp-loot-next');
         if (prev) { prev.onclick = go(-1); next.onclick = go(1); }

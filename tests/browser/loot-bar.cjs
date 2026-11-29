@@ -59,8 +59,36 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     ok(r.head === '#4' && r.text.startsWith('The lantern'), '2. 선택 없이 누르면 가장 최근 AI 답변 전체');
     await page.click('#sp_loot_dialog .sp-loot-prev');
     r = await ev(() => ({ head: document.querySelector('#sp_loot_dialog .sp-loot-head b').textContent, text: document.querySelector('#sp_loot_dialog textarea').value }));
-    ok(r.head === '#2' && r.text.startsWith('The guide'), '2. ◀는 사용자 메시지를 건너뛰고 이전 AI 답변으로 (원문 표시)');
+    ok(r.head === '#2' && r.text.startsWith('안내인은'), '2. ◀는 사용자 메시지를 건너뛰고 이전 AI 답변으로 (번역이 있으면 번역문 먼저)');
     if (SHOTS) await page.screenshot({ path: path.join(OUT, 'loot-full.png') });
+    /* 2b. (v0.7.5-a20) translation / original switch: each side keeps its own edits */
+    const sides = () => ev(() => ({ btns: [...document.querySelectorAll('#sp_loot_dialog .sp-loot-side [data-side]')].map(b => b.getAttribute('data-side') + (b.classList.contains('sp-primary') ? '*' : '')).join(','),
+        text: document.querySelector('#sp_loot_dialog textarea').value, hint: document.querySelector('#sp_loot_dialog .sp-loot-body > p').textContent }));
+    r = await sides();
+    ok(r.btns === 'view*,orig' && r.hint.includes('번역문이에요'), `2b. 번역문이 있는 답이면 [번역문|원문] 버튼, 번역문이 켜짐 (${r.btns})`);
+    await page.click('#sp_loot_dialog [data-side="orig"]');
+    r = await sides();
+    ok(r.btns === 'view,orig*' && r.text.startsWith('The guide') && r.hint.includes('원문이에요'), '2b. [원문]을 누르면 원문');
+    await page.fill('#sp_loot_dialog textarea', 'The guide handed over a small brass key');
+    await page.click('#sp_loot_dialog [data-side="view"]');
+    await page.fill('#sp_loot_dialog textarea', '작은 놋쇠 열쇠를 건넸다');
+    await page.click('#sp_loot_dialog [data-side="orig"]');
+    r = await sides();
+    ok(r.text === 'The guide handed over a small brass key', '2b. 쪽을 바꿔도 원문에 고친 내용 남음');
+    await page.click('#sp_loot_dialog [data-side="view"]');
+    r = await sides();
+    ok(r.text === '작은 놋쇠 열쇠를 건넸다', '2b. 쪽을 바꿔도 번역문에 고친 내용 남음');
+    await page.fill('#sp_loot_dialog textarea', '');
+    await page.click('#sp_loot_dialog [data-side="orig"]');
+    await page.click('#sp_loot_dialog [data-side="view"]');
+    r = await sides();
+    ok(r.btns === 'view*,orig', '2b. 번역문 칸을 비워도 버튼은 그대로');
+    await page.click('#sp_loot_dialog .sp-loot-next');
+    r = await sides();
+    ok(r.btns === '' && r.text.startsWith('The lantern') && !r.hint.includes('번역문'), '2b. 번역이 없는 답(#4)은 버튼 없이 원문');
+    await page.click('#sp_loot_dialog .sp-loot-prev');
+    r = await sides();
+    ok(r.btns === 'view*,orig' && r.text.startsWith('안내인은'), '2b. ◀ ▶로 돌아오면 그 답의 번역문부터 새로');
     await page.click('#sp_loot_dialog .sp-loot-cancel');
 
     // 3. a phrase selected in the on-screen translation, then 💎 (real mouse press)
@@ -77,10 +105,11 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     ok(r.head === '#2' && r.text === '작은 놋쇠 열쇠를 건넸다' && !r.nav, '3. 드래그한 구절이 있으면 그 메시지·구절로 열림');
     if (SHOTS) await page.screenshot({ path: path.join(OUT, 'loot-selection.png') });
     r = await ev(() => [...document.querySelectorAll('#sp_loot_dialog .sp-tab')].map(t => [t.textContent.trim(), t.classList.contains('sp-active')]));
-    ok(r.length === 2 && r[0][1] && !r[1][1], '3. 드래그 루팅이면 [선택한 구절 | 원문 전체] 탭, 선택 탭이 먼저');
+    ok(r.length === 2 && r[0][1] && !r[1][1], '3. 드래그 루팅이면 [선택한 구절 | 답변 전체] 탭, 선택 탭이 먼저');
+    ok(r[1]?.[0] === '답변 전체', '3. (a20) 둘째 탭 이름은 답변 전체');
     await page.click('#sp_loot_dialog .sp-tab[data-tab="full"]');
     r = await ev(() => ({ head: document.querySelector('#sp_loot_dialog .sp-loot-head b').textContent, text: document.querySelector('#sp_loot_dialog textarea').value, nav: !!document.querySelector('#sp_loot_dialog .sp-loot-prev') }));
-    ok(r.head === '#2' && r.text.startsWith('The guide') && r.nav, '3. 원문 전체 탭은 선택한 메시지의 원문 전체 (◀ ▶ 있음)');
+    ok(r.head === '#2' && r.text.startsWith('안내인은') && r.nav, '3. 답변 전체 탭은 선택한 메시지 전체 (번역문 먼저, ◀ ▶ 있음)');
     if (SHOTS) await page.screenshot({ path: path.join(OUT, 'loot-full-tab.png') });
     await page.click('#sp_loot_dialog .sp-tab[data-tab="sel"]');
     r = await ev(() => document.querySelector('#sp_loot_dialog textarea').value);
@@ -124,7 +153,7 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     await page.click('#sp_loot_dialog [type=submit]');
     await sleep(100);
     r = await ev(() => __savePoint.state().lootQueue.at(-1));
-    ok(r.msg === 4 && r.text.startsWith('The lantern flickered') && !r.view, '5b. 원문 전체 탭에서 담으면 전체 원문으로 담김');
+    ok(r.msg === 4 && r.text.startsWith('The lantern flickered') && !r.view, '5b. 답변 전체 탭에서 담으면 전체 원문으로 담김 (번역 없는 답)');
 
     // 5c. the dialog wears the status window's theme
     for (const t of ['jrpg', 'eggpet', 'consolenight', 'cranelemon', 'st']) {
@@ -220,6 +249,26 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
         return { text: div.textContent, retry: !!div.querySelector('[data-act=loot-retry]') };
     });
     ok(r.text.includes('번역문이 바뀜') && r.retry && !r.text.includes('자동으로 반영하지 않아요'), '13. 재번역은 경고만, ↻ 다시 반영 유지');
+
+    /* 14. (v0.7.5-a20) the whole translation, or a trimmed original, from the switch */
+    const toTwo = async () => {
+        await page.click('#sp_loot_bar');
+        for (let k = 0; k < 10 && await ev(() => document.querySelector('#sp_loot_dialog .sp-loot-head b').textContent) !== '#2'; k++) await page.click('#sp_loot_dialog .sp-loot-prev');
+    };
+    await ev(() => { getSelection().removeAllRanges(); if (__savePoint.ui.open) __savePoint.handle('close'); });
+    await sleep(1700);
+    await toTwo();
+    await page.click('#sp_loot_dialog [type=submit]');
+    await sleep(100);
+    r = await ev(() => ({ q: __savePoint.state().lootQueue.at(-1), shown: M.chat[2].extra.display_text }));
+    ok(r.q.msg === 2 && r.q.view === true && r.q.text === r.shown, '14. 번역문 쪽에서 담으면 번역문 전체가 번역문 구절로 담김');
+    await toTwo();
+    await page.click('#sp_loot_dialog [data-side="orig"]');
+    await page.fill('#sp_loot_dialog textarea', 'She promised to come back tomorrow.');
+    await page.click('#sp_loot_dialog [type=submit]');
+    await sleep(100);
+    r = await ev(() => __savePoint.state().lootQueue.at(-1));
+    ok(r.msg === 2 && !r.view && r.text === 'She promised to come back tomorrow.', '14. 원문 쪽에서 고쳐 담으면 원문 구절로 담김');
 
     await browser.close(); srv.close();
     console.log(failures ? `${failures} FAILED` : 'ALL PASS');
