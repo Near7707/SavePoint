@@ -1,16 +1,16 @@
-# 코드 리뷰 요청 · v0.7.5-a19 (브랜치 `v0.7.5`)
+# 코드 리뷰 요청 · v0.7.5-a20 (브랜치 `v0.7.5`)
 
-- 범위: `git diff a8f9e1b ce73e39` (GPT 리뷰 a17+a18 P2 한 건).
-  - `core.js`: `splitKeeps(…, { save })` → `savedStatesLost` → `savedStates`가 비교용 사본을 `applyResult(mem, data, chunk, { room, boxMode, questMode })`로 저장(실제 저장과 같은 설정). 저장 상태에 복귀 확인 유무(`!!returnNotice`, 시각 빼고)를 더함.
-  - `index.js` `splitWhy`: `save: { room: run.key, boxMode: settings().boxMode, questMode: settings().questMode }`. 버전 `0.7.5-a19`.
-- 처리 표와 망가뜨리기 결과: [REVIEW.md](REVIEW.md) 맨 위 v0.7.5-a19.
+- 범위: `git diff 89098db 9fa4890` (사용자 요청: 💎 루팅 창에서 번역문 / 원문 둘 다 보기).
+  - `index.js` `openLootDialog`: `pickWhole(i)` → 번역문(`viewText`)이 있으면 `sides = { view, orig }`, 처음 `side: 'view'`. 머리 줄 `번역문` / `원문` 버튼(`[data-side]`), 쪽마다 고친 내용 따로, 담기는 보이는 쪽(`whole.text`)을 기존 `prepareLoot`에. ◀ ▶는 `pickWhole` 새로. 둘째 탭 이름 `답변 전체`. 버전 `0.7.5-a20`.
+  - `style.css`: `.sp-loot-side` 한 줄.
+- 처리와 망가뜨리기 결과: [REVIEW.md](REVIEW.md) 맨 위 v0.7.5-a20.
 - 결과는 P1/P2/P3로 주세요.
-  - 고치기 전 코드에서 새 검사(`day-break.test.mjs` 25) FAIL. Node 554개: 551 통과 / 0 실패 / 3 건너뜀. 브라우저 70묶음 한꺼번에 모두 통과, 검사 모드 오류 0.
+  - 고치기 전 코드에서 새 검사(`loot-bar.cjs` 2·2b) FAIL. Node 554개: 551 통과 / 0 실패 / 3 건너뜀. 브라우저 70묶음 한꺼번에 모두 통과, 검사 모드 오류 0.
 
 ## 특히 봐 줄 곳
-1. 실제 저장 호출의 `applyResult` 옵션과 비교 쪽 `save`가 같은지, 그 밖에 사본 저장 결과를 실제와 다르게 만드는 입력(`close`는 장면 상태만 바꿔 안 넘김)이 남았는지.
-2. 복귀 확인 유무를 상태에 넣어 맞는 답이 "빠짐"이 되는 경우(잠금 물건, `stored.by: 'story'`, 이미 안내가 있던 물건).
-3. 이 수정 뒤에도 남는 a18 저장 결과 비교의 빈틈.
+1. 쪽 전환·◀ ▶·탭 전환을 섞었을 때 화면의 글과 담기는 글(`whole.text`)이 어긋나는 경우가 있는지.
+2. 번역문 쪽 전체를 담을 때 `prepareLoot`가 원문 구절로 잘못 담거나, 번역문 구절인데 `view`가 빠지는 경우.
+3. 창을 연 뒤 번역이 바뀌거나 원문이 바뀔 때(기존 `source.hash` 검사) 새로 생기는 틈.
 
 ## 일부러 안 한 것
-- ⚪ 복귀 확인 시각까지 비교 · ⚪ `back` 값만 따로 비교 · (이전 단계와 같음) ⚪ 여러 번 고친 답은 안 쓰기 · 🟡 a6 P3 · 🟡 a3 P3 · 🟡 날짜·시간 표기가 없는 방.
+- ⚪ 번역문과 원문을 위아래로 함께(휴대폰에서 창이 두 배로 길어짐) · 🟡 다시 번역하면 "바뀜" 경고가 뜬다는 안내(안 고름) · "선택한 구절" 탭은 그대로(드래그한 글이 이미 화면 그대로).
