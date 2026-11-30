@@ -1913,5 +1913,17 @@ export function declareUnknownNames(data, errors, { mem } = {}) {
     data.entities = [...ents, ...out.map(x => ({ ref: x.ref, type: x.type, name: x.name.trim() }))];
     return out;
 }
+// The whole step on a copy: declared, checked again, and given back only when nothing is left wrong.
+// v0.7.5-a22 (GPT review of a21, P2): the copy keeps the hidden mark normalizeResult puts on a ref it made from an id-like
+// "id" (refFromId, not copied by structuredClone); without it the check again said the ref "looks like an id" and the range failed.
+export function declaredCopy(data, errors, { mem, chunk, expectContinue } = {}) {
+    if (!plain(data) || !onlyUnknownNames(errors)) return null;
+    const copy = structuredClone(data);
+    (Array.isArray(data.entities) ? data.entities : []).forEach((e, i) => {
+        if (plain(e) && e.refFromId && plain(copy.entities?.[i])) Object.defineProperty(copy.entities[i], 'refFromId', { value: true });
+    });
+    const made = declareUnknownNames(copy, errors, { mem });
+    return made && !validateResult(copy, { mem, chunk, expectContinue }).length ? { data: copy, made } : null;
+}
 
 

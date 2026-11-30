@@ -5,7 +5,7 @@ import { foldLegacyOutline,
     emptyMem, cleanMem, detachMem, chunkMessages, promptContext, validateResult, resultLanguageIssues,
     applyResult, closeOpenScene, pushHistory, rollbackFrom, buildInjection, neededBudgetSteps, openScene, memStats,
     pointInjected, pointSymbol, rekeyItems, validateRekey, applyRekey, sceneOutlineText, sceneOutlineParts,
-    refreshProvisionalOutlines, normalizeResult, declareUnknownNames, dayBreaks, splitKeeps, validateCheck, checkScope, dupState, pointId,
+    refreshProvisionalOutlines, normalizeResult, declaredCopy, dayBreaks, splitKeeps, validateCheck, checkScope, dupState, pointId,
     recordLine, normalizeRecordNames, entityName, estTokens, QUEST_KINDS, WORLD_KINDS, ENTITY_TYPES,
     groupErrors, findQuote, mostlyNonEnglish, setQuestStatus, newestParty,
 } from './core.js';
@@ -31,7 +31,7 @@ const KEEP_KEY = 'savepointKeep';
 // a value made for that one release. SillyTavern's own save takes it to the file; a later read that finds the same value on the same
 // message knows the file's "not hidden" is this release (not another device's), see releasedOf.
 const LIVE_KEY = 'savepointLive';
-const VERSION = '0.7.5-a21';
+const VERSION = '0.7.5-a22';
 
 const ctx = () => SillyTavern.getContext();
 const clone = v => structuredClone(v);
@@ -4476,9 +4476,8 @@ async function extractChunk(mem, chunk, run, { note = '', expectContinue } = {})
         // v0.7.5-a21 (real use: a first save failed twice over names written instead of ids): on the last reply, when that is the
         // only problem left, the names are declared as new entities on a copy, and the copy is kept only if it then passes.
         if (attempt === 1 && !kept && data) {
-            const copy = structuredClone(data), made = declareUnknownNames(copy, errors, { mem });
-            const again = made ? validateResult(copy, { mem, chunk, expectContinue }) : null;
-            if (made && !again.length) { data = copy; errors = []; fixes = [...fixes, ...made.map(x => `autoname:${x.type}:${x.name}`)]; }
+            const got = declaredCopy(data, errors, { mem, chunk, expectContinue });   // v0.7.5-a22: copy, declare and check in core.js
+            if (got) { data = got.data; errors = []; fixes = [...fixes, ...got.made.map(x => `autoname:${x.type}:${x.name}`)]; }
         }
         lang = data ? resultLanguageIssues(data) : [];
         // v0.6.103: on the last try, a place label ("where") still not in English is left out instead of losing the whole

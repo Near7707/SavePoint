@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyMem, normalizeResult, validateResult, applyResult, groupErrors, declareUnknownNames, onlyUnknownNames } from '../core.js';
+import { emptyMem, normalizeResult, validateResult, applyResult, groupErrors, declareUnknownNames, onlyUnknownNames, declaredCopy } from '../core.js';
 
 const chunkOf = (from, to) => ({ from, to, indices: Array.from({ length: to - from + 1 }, (_, i) => from + i), text: '' });
 const pt = (text, msgs) => ({ text, kind: 'change', key: true, msgs });
@@ -138,4 +138,22 @@ test('a21: nothing is declared when another error is left, a name could be a kno
     assert.equal(tryDeclare(d).made, null, 'a person in one place and an item in another');
     const mem = emptyMem(); mem.entities.push({ id: 'e1', type: 'person', name: 'Theodore', aliases: ['Theo'] }, { id: 'e2', type: 'place', name: 'Theo Hall', aliases: ['Theo'] });
     assert.equal(tryDeclare(namedReply(), mem).made, null, 'a name two known entities share');
+});
+
+test('a22: a ref made from an id-like "id" stays allowed in the declared copy (GPT review of a21, P2)', () => {
+    const data = { scenes: [{ scene: 'new', title: 'Fair', outline: 'They played.', who: ['Theo'], points: [pt('Won.', [1])] }],
+        entities: [{ id: 'e20', type: 'item', name: 'paper kite' }],
+        changes: [{ op: 'add', type: 'item', entity: 'e20', holder: 'Theo', text: 'Won it.', msgs: [1] }] };
+    const mem = emptyMem(), chunk = chunkOf(0, 3);
+    normalizeResult(data, { mem, chunk });
+    const errors = validateResult(data, { mem, chunk });
+    assert.ok(onlyUnknownNames(errors));
+    const got = declaredCopy(data, errors, { mem, chunk });
+    assert.ok(got, 'the copy passes');
+    assert.equal(got.data.changes[0].entity, 'e20');
+    assert.equal(got.data.changes[0].holder, got.made[0].ref);
+    assert.equal(data.changes[0].holder, 'Theo', 'the reply itself is not changed');
+    const { mem: next } = applyResult(mem, got.data, chunk);
+    assert.deepEqual(next.entities.map(e => [e.type, e.name]).sort(), [['item', 'paper kite'], ['person', 'Theo']]);
+    assert.equal(declaredCopy(data, [...errors, 'scenes[0].title is empty.'], { mem, chunk }), null);
 });

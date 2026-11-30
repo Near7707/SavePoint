@@ -235,7 +235,7 @@ function nameHarness(replies) {
         const nums = [...text.matchAll(/^#(\d+) /gm)].map(m => Number(m[1]));
         const r = replies[Math.min(k++, replies.length - 1)];
         return JSON.stringify({ scenes: [{ scene: 'new', title: 'A walk', who: r.who, outline: 'They walked.', notes: 'They walked together.', ended: false,
-            points: [{ text: 'They shared a quiet walk.', kind: 'moment', key: false, msgs: [r.bad ? 99 : nums[0]] }] }], entities: [], changes: [] });
+            points: [{ text: 'They shared a quiet walk.', kind: 'moment', key: false, msgs: [r.bad ? 99 : nums[0]] }] }], entities: r.entities || [], changes: (r.changes || []).map(c => ({ ...c, msgs: [nums[0]] })) });
     };
     return h;
 }
@@ -258,4 +258,12 @@ test('a21: the first reply is asked again rather than fixed, and another error l
     await bad.summarize().catch(() => {});
     assert.equal(bad.st.lastIndex, -1);
     assert.equal(bad.st.mem.entities.length, 0);
+});
+
+test('a22: a new item declared with an id-like "id" and a holder written as a name is still saved (GPT review of a21, P2)', async () => {
+    const reply = { who: ['Theo'], entities: [{ id: 'e20', type: 'item', name: 'paper kite' }], changes: [{ op: 'add', type: 'item', entity: 'e20', holder: 'Theo', text: 'He carried it.' }] };
+    const h = nameHarness([reply, reply]);
+    await h.summarize();
+    assert.equal(h.st.lastIndex, 5);
+    assert.deepEqual(h.st.mem.entities.map(e => [e.type, e.name]).sort(), [['item', 'paper kite'], ['person', 'Theo']]);
 });
