@@ -223,3 +223,39 @@ test('a place fixed by the retry is kept, and other fields not in English still 
     assert.equal(bad.st.lastIndex, -1);
     assert(bad.sandbox.ui.lastError.detail.some(l => /Not English: .*scenes\[0\]\.title/.test(l)), JSON.stringify(bad.sandbox.ui.lastError.detail));
 });
+
+// v0.7.5-a21: names written instead of ids. The retry says how to declare them; when the last reply still has only that
+// problem, the names are declared as new entities and the range is saved, with a notice. Any other error still fails.
+function nameHarness(replies) {
+    const h = harness({ count: 6, chars: 100, limit: 60000 });
+    let k = 0;
+    h.sandbox.llm = async prompt => {
+        h.calls.push(prompt);
+        const text = prompt.split(/\[NEW MESSAGES\][^\n]*\n/)[1].split('\n\nReturn ONLY')[0];
+        const nums = [...text.matchAll(/^#(\d+) /gm)].map(m => Number(m[1]));
+        const r = replies[Math.min(k++, replies.length - 1)];
+        return JSON.stringify({ scenes: [{ scene: 'new', title: 'A walk', who: r.who, outline: 'They walked.', notes: 'They walked together.', ended: false,
+            points: [{ text: 'They shared a quiet walk.', kind: 'moment', key: false, msgs: [r.bad ? 99 : nums[0]] }] }], entities: [], changes: [] });
+    };
+    return h;
+}
+test('a21: names still used as ids after the retry are declared, and the range is saved', async () => {
+    const h = nameHarness([{ who: ['Theo', 'Mara'] }, { who: ['Theo', 'Mara'] }]);
+    await h.summarize();
+    assert.equal(h.calls.length, 2);
+    assert.match(h.calls[1], /For EACH of them/);
+    assert.equal(h.st.lastIndex, 5);
+    assert.deepEqual(h.st.mem.entities.map(e => [e.type, e.name]), [['person', 'Theo'], ['person', 'Mara']]);
+    assert.deepEqual(h.st.mem.scenes[0].who, h.st.mem.entities.map(e => e.id));
+    assert.match(h.sandbox.ui.lastFix.text, /번호 대신 쓴 이름 2개를 새로 추가했어요\(Theo, Mara\)/);
+});
+test('a21: the first reply is asked again rather than fixed, and another error left still fails', async () => {
+    const h = nameHarness([{ who: ['Theo'] }, { who: ['new1'] }]);
+    await h.summarize().catch(() => {});
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.st.lastIndex, -1, 'an undeclared ref is not a name');
+    const bad = nameHarness([{ who: ['Theo'] }, { who: ['Theo'], bad: true }]);
+    await bad.summarize().catch(() => {});
+    assert.equal(bad.st.lastIndex, -1);
+    assert.equal(bad.st.mem.entities.length, 0);
+});

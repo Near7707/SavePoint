@@ -5,7 +5,7 @@ import { foldLegacyOutline,
     emptyMem, cleanMem, detachMem, chunkMessages, promptContext, validateResult, resultLanguageIssues,
     applyResult, closeOpenScene, pushHistory, rollbackFrom, buildInjection, neededBudgetSteps, openScene, memStats,
     pointInjected, pointSymbol, rekeyItems, validateRekey, applyRekey, sceneOutlineText, sceneOutlineParts,
-    refreshProvisionalOutlines, normalizeResult, dayBreaks, splitKeeps, validateCheck, checkScope, dupState, pointId,
+    refreshProvisionalOutlines, normalizeResult, declareUnknownNames, dayBreaks, splitKeeps, validateCheck, checkScope, dupState, pointId,
     recordLine, normalizeRecordNames, entityName, estTokens, QUEST_KINDS, WORLD_KINDS, ENTITY_TYPES,
     groupErrors, findQuote, mostlyNonEnglish, setQuestStatus, newestParty,
 } from './core.js';
@@ -31,7 +31,7 @@ const KEEP_KEY = 'savepointKeep';
 // a value made for that one release. SillyTavern's own save takes it to the file; a later read that finds the same value on the same
 // message knows the file's "not hidden" is this release (not another device's), see releasedOf.
 const LIVE_KEY = 'savepointLive';
-const VERSION = '0.7.5-a20';
+const VERSION = '0.7.5-a21';
 
 const ctx = () => SillyTavern.getContext();
 const clone = v => structuredClone(v);
@@ -4402,6 +4402,8 @@ async function extractChunk(mem, chunk, run, { note = '', expectContinue } = {})
         if (outlines) said.push(`개요 ${outlines}개를 포인트로 임시 보완했어요`);
         const places = fixes.filter(f => f.startsWith('place:')).length;
         if (places) said.push(`장소를 물건으로 적은 기록 ${places}개를 장소 기록으로 고쳤어요`);
+        const named = fixes.filter(f => f.startsWith('autoname:')).map(f => f.split(':').slice(2).join(':'));
+        if (named.length) said.push(`번호 대신 쓴 이름 ${named.length}개를 새로 추가했어요(${named.join(', ')})`);
         if (dropped) said.push(`장소가 영어로 오지 않아 ${dropped}곳을 비워 두었어요`);
         if (extra) said.push(extra);
         if (said.length) ui.lastFix = { at: Date.now(), range: `#${chunk.from}–#${chunk.to}`, text: said.join(' · ') };
@@ -4445,7 +4447,7 @@ async function extractChunk(mem, chunk, run, { note = '', expectContinue } = {})
         const start = Date.now();
         const why = attempt ? lastKind : '';
         const limit = num('inputChars', 5000, 1000000);
-        const ask = notes => prompt + retryNote([...groupErrors(errors), ...notes], lang) + extractionRepairNote(chunk, data);
+        const ask = notes => prompt + retryNote([...groupErrors(errors, { retry: true }), ...notes], lang) + extractionRepairNote(chunk, data);
         let requestPrompt = attempt ? ask(dayNotes) : prompt;
         if (attempt && dayNotes.length && (requestPrompt.length > limit || groupErrors(errors).length >= 25)) { dayNotes = []; dayToo = 0; requestPrompt = ask([]); }
         try {
@@ -4471,6 +4473,13 @@ async function extractChunk(mem, chunk, run, { note = '', expectContinue } = {})
         let fixes = [];
         try { data = parseJson(raw); parsed = true; fixes = normalizeResult(data, { mem, chunk }); errors = validateResult(data, { mem, chunk, expectContinue }); }
         catch (e) { data = null; errors = [parsed ? `Could not read the reply: ${e.message}` : 'The reply was not valid JSON.']; }
+        // v0.7.5-a21 (real use: a first save failed twice over names written instead of ids): on the last reply, when that is the
+        // only problem left, the names are declared as new entities on a copy, and the copy is kept only if it then passes.
+        if (attempt === 1 && !kept && data) {
+            const copy = structuredClone(data), made = declareUnknownNames(copy, errors, { mem });
+            const again = made ? validateResult(copy, { mem, chunk, expectContinue }) : null;
+            if (made && !again.length) { data = copy; errors = []; fixes = [...fixes, ...made.map(x => `autoname:${x.type}:${x.name}`)]; }
+        }
         lang = data ? resultLanguageIssues(data) : [];
         // v0.6.103: on the last try, a place label ("where") still not in English is left out instead of losing the whole
         // range: the scene keeps the place it had (a continued scene) or has none. Any other problem still fails.

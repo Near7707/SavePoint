@@ -1845,15 +1845,73 @@ export function checkScope(before, after) {
     return { records, segs };
 }
 
-// Display only: many identical reference errors become one line per name.
-export function groupErrors(errors) {
+const UNKNOWN_REF = /"([^"]+)" is not a known entity id or a ref declared in "entities"\.$/;
+// Many identical reference errors become one line per name.
+// v0.7.5-a21 (real use: a first save failed twice over names used instead of ids): in a retry request the line also shows,
+// with the first name, how to declare one (retry: true); the screen keeps the short line.
+export function groupErrors(errors, { retry = false } = {}) {
     const names = new Map(), rest = [];
     for (const e of errors || []) {
-        const m = /"([^"]+)" is not a known entity id or a ref declared in "entities"\.$/.exec(e);
+        const m = UNKNOWN_REF.exec(e);
         if (m) names.set(m[1], (names.get(m[1]) || 0) + 1); else rest.push(e);
     }
-    const head = names.size ? [`Names used instead of entity ids (declare them in "entities" or use their ids): ${[...names].map(([n, k]) => `"${n}" ×${k}`).join(', ')}`] : [];
+    const first = [...names.keys()][0];
+    const how = retry && names.size ? ` These are not declared anywhere. For EACH of them, either use the id of the matching entity listed above, or add it to "entities" as a new one (for example {"ref": "new1", "type": "person", "name": ${JSON.stringify(first)}}) and write that ref in every place the name was used. Never write a bare name where an id or ref is expected.` : '';
+    const head = names.size ? [`Names used instead of entity ids (declare them in "entities" or use their ids): ${[...names].map(([n, k]) => `"${n}" ×${k}`).join(', ')}${how}`] : [];
     return [...head, ...rest];
+}
+export const onlyUnknownNames = errors => Array.isArray(errors) && errors.length > 0 && errors.every(e => UNKNOWN_REF.test(e));
+
+// v0.7.5-a21 (real use: a first save of a room failed because the reply, asked again, still wrote two names instead of ids;
+// on a first save nothing is known yet, so normalizeResult cannot link them): on the LAST reply, when names used as ids are
+// the only problem left, each such name is declared in "entities" as a new entity and its uses take that ref. The type comes
+// from where the name is used (people-only places: person; an item record's entity: item; a holder: person or place -> person;
+// anywhere: person). Nothing is done (null) when a name could be an existing entity (its name or alias, or one declared in
+// this reply), when it looks like a ref ("new3"), or when its uses need types that do not meet. The caller checks again and
+// keeps the reply only when no error is left. Returns [{ name, ref, type }] or null; data is changed only when not null.
+export function declareUnknownNames(data, errors, { mem } = {}) {
+    if (!plain(data) || !onlyUnknownNames(errors)) return null;
+    const names = [...new Set(errors.map(e => UNKNOWN_REF.exec(e)[1]))];
+    const ents = Array.isArray(data.entities) ? data.entities : [];
+    const taken = new Set([...(mem?.entities || []).flatMap(x => [x.name, ...(x.aliases || [])]),
+        ...ents.filter(plain).flatMap(e => [e.name, ...strList(e.aliases)])].filter(n => typeof n === 'string').map(norm));
+    const refs = new Set([...(mem?.entities || []).map(x => x.id), ...ents.filter(plain).map(e => str(e.ref)).filter(Boolean)]);
+    const ALL = ['person', 'item', 'place'];
+    const allow = new Map(names.map(n => [n, new Set(ALL)]));
+    const seen = new Set();
+    const use = (v, types) => {
+        if (typeof v !== 'string' || !allow.has(v.trim())) return;
+        const set = allow.get(v.trim());
+        for (const t of [...set]) if (!types.includes(t)) set.delete(t);
+        seen.add(v.trim());
+    };
+    for (const sc of Array.isArray(data.scenes) ? data.scenes : []) if (plain(sc) && Array.isArray(sc.who)) sc.who.forEach(v => use(v, ALL));
+    for (const c of Array.isArray(data.changes) ? data.changes : []) {
+        if (!plain(c)) continue;
+        const type = c.op === 'add' ? c.type : mem?.records?.find(r => r.id === c.id)?.type;
+        if (c.entity !== undefined) use(c.entity, type === 'party' ? ['person'] : type === 'item' ? ['item'] : ALL);
+        if (c.holder !== undefined) use(c.holder, ['person', 'place']);
+        for (const k of ['who', 'knownBy', 'by', 'to']) if (Array.isArray(c[k])) c[k].forEach(v => use(v, ['person']));
+    }
+    const out = [];
+    for (const name of names) {
+        const set = allow.get(name);
+        if (!seen.has(name) || !set.size || taken.has(norm(name)) || /^[a-z]{0,4}\d+$/i.test(name.trim())) return null;
+        let k = 1; while (refs.has(`auto${k}`)) k++;
+        const ref = `auto${k}`; refs.add(ref);
+        out.push({ name, ref, type: set.has('person') ? 'person' : set.has('item') ? 'item' : 'place' });
+    }
+    const swap = v => { const hit = typeof v === 'string' ? out.find(x => x.name === v.trim()) : null; return hit ? hit.ref : v; };
+    const swapList = l => (Array.isArray(l) ? l.map(swap) : l);
+    for (const sc of Array.isArray(data.scenes) ? data.scenes : []) if (plain(sc) && sc.who !== undefined) sc.who = swapList(sc.who);
+    for (const c of Array.isArray(data.changes) ? data.changes : []) {
+        if (!plain(c)) continue;
+        if (c.entity !== undefined) c.entity = swap(c.entity);
+        if (c.holder !== undefined) c.holder = swap(c.holder);
+        for (const k of ['who', 'knownBy', 'by', 'to']) if (c[k] !== undefined) c[k] = swapList(c[k]);
+    }
+    data.entities = [...ents, ...out.map(x => ({ ref: x.ref, type: x.type, name: x.name.trim() }))];
+    return out;
 }
 
 

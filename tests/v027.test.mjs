@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyMem, normalizeResult, validateResult, applyResult, groupErrors } from '../core.js';
+import { emptyMem, normalizeResult, validateResult, applyResult, groupErrors, declareUnknownNames, onlyUnknownNames } from '../core.js';
 
 const chunkOf = (from, to) => ({ from, to, indices: Array.from({ length: to - from + 1 }, (_, i) => from + i), text: '' });
 const pt = (text, msgs) => ({ text, kind: 'change', key: true, msgs });
@@ -83,4 +83,59 @@ test('a later scene marked "continue" is merged into the scene before it', () =>
     assert.deepEqual(validateResult(data, { mem, chunk: chunkOf(0, 5) }), []);
     const { mem: next } = applyResult(mem, data, chunkOf(0, 5));
     assert.deepEqual(next.scenes.map(s => [s.title, s.segs[0].from, s.segs[0].to]), [['Fair', 0, 3], ['Drive', 4, 5]]);
+});
+
+// v0.7.5-a21: names written instead of ids on the last reply (a first save: nothing known yet to link them to).
+const namedReply = () => ({
+    scenes: [{ scene: 'new', title: 'Fair', outline: 'They played.', who: ['Theo', 'Mara'], points: [pt('Theo won the kite.', [1])] }],
+    entities: [{ ref: 'new1', type: 'item', name: 'paper kite' }],
+    changes: [{ op: 'add', type: 'item', entity: 'new1', holder: 'Theo', text: 'Won at the ring toss.', msgs: [1] },
+        { op: 'add', type: 'party', aspect: 'relation', entity: 'Mara', text: 'Cheered for Theo.', msgs: [1] }],
+});
+const tryDeclare = (data, mem = emptyMem()) => {
+    const chunk = chunkOf(0, 3);
+    normalizeResult(data, { mem, chunk });
+    const errors = validateResult(data, { mem, chunk });
+    const copy = structuredClone(data), made = declareUnknownNames(copy, errors, { mem });
+    return { errors, copy, made, again: made ? validateResult(copy, { mem, chunk }) : null };
+};
+
+test('a21: the retry line says how to declare an unknown name; the screen line stays short', () => {
+    const errs = ['scenes[0].who[0] "Theo" is not a known entity id or a ref declared in "entities".'];
+    assert.ok(groupErrors(errs, { retry: true })[0].includes('{"ref": "new1", "type": "person", "name": "Theo"}'));
+    assert.ok(!groupErrors(errs)[0].includes('For EACH'));
+    assert.ok(onlyUnknownNames(errs) && !onlyUnknownNames([...errs, 'scenes[0].title is empty.']) && !onlyUnknownNames([]));
+});
+
+test('a21: names used as ids, and nothing else wrong, are declared as new entities by where they are used', () => {
+    const r = tryDeclare(namedReply());
+    assert.ok(r.errors.length && onlyUnknownNames(r.errors));
+    assert.deepEqual(r.made.map(x => [x.name, x.type]), [['Theo', 'person'], ['Mara', 'person']]);
+    assert.deepEqual(r.again, []);
+    assert.deepEqual(r.copy.scenes[0].who, r.made.map(x => x.ref));
+    assert.equal(r.copy.changes[0].holder, r.made[0].ref);
+    const { mem } = applyResult(emptyMem(), r.copy, chunkOf(0, 3));
+    assert.deepEqual(mem.entities.map(e => [e.type, e.name]).sort(), [['item', 'paper kite'], ['person', 'Mara'], ['person', 'Theo']]);
+});
+
+test('a21: an item record about an undeclared name declares an item', () => {
+    const d = namedReply();
+    d.changes.push({ op: 'add', type: 'item', entity: 'brass key', holder: 'new1', text: 'Tied to the kite.', msgs: [1] });
+    d.changes[2].holder = 'Theo';
+    const r = tryDeclare(d);
+    assert.equal(r.made.find(x => x.name === 'brass key').type, 'item');
+    assert.deepEqual(r.again, []);
+});
+
+test('a21: nothing is declared when another error is left, a name could be a known one, looks like a ref, or types clash', () => {
+    let d = namedReply(); d.changes[0].msgs = [9];
+    assert.equal(tryDeclare(d).made, null);
+    d = namedReply(); d.entities[0].aliases = ['Mara'];
+    assert.equal(tryDeclare(d).made, null, 'an alias of something declared in this reply');
+    d = namedReply(); d.scenes[0].who = ['Theo', 'new7']; d.changes[1].entity = 'new7';
+    assert.equal(tryDeclare(d).made, null, 'an undeclared ref');
+    d = namedReply(); d.changes.push({ op: 'add', type: 'item', entity: 'Mara', text: 'x', msgs: [1] });
+    assert.equal(tryDeclare(d).made, null, 'a person in one place and an item in another');
+    const mem = emptyMem(); mem.entities.push({ id: 'e1', type: 'person', name: 'Theodore', aliases: ['Theo'] }, { id: 'e2', type: 'place', name: 'Theo Hall', aliases: ['Theo'] });
+    assert.equal(tryDeclare(namedReply(), mem).made, null, 'a name two known entities share');
 });
