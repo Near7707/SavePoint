@@ -1,17 +1,16 @@
-# 코드 리뷰 요청 · v0.7.5-a21 (브랜치 `v0.7.5`)
+# 코드 리뷰 요청 · v0.7.5-a22 (브랜치 `v0.7.5`)
 
-- 범위: `git diff 5a29957 d5815af` (실제 사용: 새 방 첫 저장이 "번호 대신 이름" 오류 하나로 두 번 다 실패). a20(`git diff 89098db 9fa4890`, 루팅 창 번역문/원문 전환)도 아직 리뷰 전이라 같이 봐 주세요 — a20 요청 내용은 REVIEW.md의 v0.7.5-a20 항목.
-  - `core.js`: `groupErrors(errors, { retry })`(재요청 글에만 선언 방법) · `onlyUnknownNames` · `declareUnknownNames(data, errors, { mem })`(쓰인 자리로 종류, 아는 이름·별명 겹침·ref 모양·종류 충돌이면 null).
-  - `index.js` 요약 요청 자리: 재요청 답(날 바뀜 보관 아님)에 이 오류만 남으면 사본에 선언 → 다시 `validateResult`가 비면 그 사본 저장, `자동 보정`에 이름. 버전 `0.7.5-a21`.
-- 처리 표와 망가뜨리기 결과: [REVIEW.md](REVIEW.md) 맨 위 v0.7.5-a21.
+- 범위: `git diff d5815af d6fbf8d` (GPT 리뷰 a20+a21 P2 한 건).
+  - `core.js`: `declaredCopy(data, errors, { mem, chunk, expectContinue })` — 사본을 만들고 원래 답 `entities[i]`의 숨은 표시 `refFromId`를 되살린 뒤 `declareUnknownNames` → `validateResult`가 비면 `{ data, made }`.
+  - `index.js` 요약 요청 자리: 세 줄 → `declaredCopy` 한 줄. 버전 `0.7.5-a22`.
+- 처리 표와 망가뜨리기 결과: [REVIEW.md](REVIEW.md) 맨 위 v0.7.5-a22.
 - 결과는 P1/P2/P3로 주세요.
-  - 고치기 전 코드에서 새 검사 FAIL. Node 560개: 557 통과 / 0 실패 / 3 건너뜀. 브라우저 70묶음 한꺼번에 모두 통과, 검사 모드 오류 0.
+  - 고치기 전 코드에서 새 검사(`request-flow.test.mjs` a22) FAIL. Node 562개: 559 통과 / 0 실패 / 3 건너뜀. 브라우저 70묶음 한꺼번에 모두 통과, 검사 모드 오류 0.
 
 ## 특히 봐 줄 곳
-1. 자동 선언이 기존 인물과 같은 사람을 새 인물로 하나 더 만드는 경우(기억·이 답의 이름·별명과 겹치면 안 함 — 빠진 겹침이 있는지).
-2. `declareUnknownNames`가 바꾸는 자리와 `validateResult`가 번호를 보는 자리가 같은지, 종류 고르기(사람 > 물건 > 장소)가 저장을 잘못 만드는 경우.
-3. 첫 답은 고치지 않고 다시 묻는 것, 날 바뀜 재요청 답(`kept`)에는 안 하는 것이 맞는지.
-4. (a20) 루팅 창 쪽 전환·◀ ▶·탭 전환을 섞었을 때 화면 글과 담기는 글이 어긋나는지.
+1. 답 객체에 붙는 숨은(열거 안 되는) 표시가 `refFromId` 말고도 있어 사본에서 사라지는지(찾은 것: `refFromId`, 저장 뒤의 `lootWhy`).
+2. 표시를 되살리는 짝(같은 번호의 `entities[i]`)이 `declareUnknownNames`가 `entities` 끝에 새 항목을 더해도 어긋나지 않는지.
+3. a21 리뷰에서 본 것 말고 자동 선언이 저장을 잘못 만드는 경우.
 
 ## 일부러 안 한 것
-- ⚪ 문제 기록만 빼고 저장 · ⚪ 첫 답부터 자동 선언(재요청 안내가 먼저) · 별명·본명이 둘로 저장될 수 있음(알려진 한계 후보).
+- (a21과 같음) ⚪ 문제 기록만 빼고 저장 · ⚪ 첫 답부터 자동 선언 · 별명·본명이 둘로 저장될 수 있음.
