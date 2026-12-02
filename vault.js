@@ -52,6 +52,20 @@ export const fileBody = record => ({ format: 'savepoint', version: record.versio
 const indexBody = saves => ({ format: 'savepoint-index', updated: Date.now(), saves });
 const validIndex = d => plain(d) && d.format === 'savepoint-index' && Array.isArray(d.saves) &&
     d.saves.every(e => plain(e) && typeof e.id === 'string' && typeof e.file === 'string' && fileOk(e.file));
+// v0.7.6-a1: a save's content as one string (keys sorted), to tell "the same save" from "a different save in the same place".
+export function canon(v) {
+    if (Array.isArray(v)) return '[' + v.map(x => (x === undefined ? 'null' : canon(x))).join(',') + ']';
+    if (plain(v)) return '{' + Object.keys(v).filter(k => v[k] !== undefined && k !== 'local').sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+    return JSON.stringify(v) ?? 'null';
+}
+// A save kept from settings that could not take its place on the server becomes a FILE slot. Its id comes from
+// the save itself, so the same copy coming back (e.g. from another device's older settings) finds the same slot.
+export function keptCopy(record) {
+    const id = `kept_${hash(canon(record))}`;
+    const copy = { ...clone(record), id, name: `${record.name || '세이브'} (설정에서 옮김)`, auto: false, quick: false };
+    delete copy.roomHash; delete copy.memMark; delete copy.local;
+    return copy;
+}
 const recordFrom = d => (plain(d) && d.format === 'savepoint' && Array.isArray(d.saves) && plain(d.saves[0]) && plain(d.saves[0].mem) ? d.saves[0] : null);
 
 export class Vault {
@@ -110,8 +124,12 @@ export class Vault {
     }
 
     // Store a full record (with mem). Autosaves rotate per room; manual slots overwrite their file.
-    async put(record, { keepRooms = 30 } = {}) {
-        return this.run(async () => {
+    async put(record, opts = {}) {
+        return this.run(() => this.putNow(record, opts));
+    }
+    // The body of put; only call it from inside run().
+    async putNow(record, { keepRooms = 30 } = {}) {
+        {
             try {
                 const others = this.entries.filter(e => e.id !== record.id && !(record.auto && e.auto && e.roomHash === record.roomHash)
                     && !(record.quick && e.quick && e.roomHash === record.roomHash));
@@ -146,6 +164,57 @@ export class Vault {
                 for (const e of removed) if (e.file !== file && !next.some(x => x.file === e.file)) await this.io.del(e.file).catch(() => {});
                 return metaOf(record, file, k);
             } catch (e) { this.fail(e); }
+        }
+    }
+
+    // v0.7.6-a1: move a save kept in settings (after a failed server write) to the server without replacing
+    // anything that is already there. In the queue:
+    // - read the index again (another device may have written since this page read it). A page that had an
+    //   index and now finds none stops (the copy stays in settings): it does not rebuild the list.
+    // - its place is empty (same id for a FILE slot, the room's QUICK for a QUICK) -> stored there as usual.
+    //   An AUTO is never put back as an AUTO (it would push out newer autosaves, or drop out of the list
+    //   itself): it is kept as a FILE slot.
+    // - that place holds the same save (same content) -> 'same': nothing written, the caller drops its copy.
+    // - that place holds a different save -> neither is replaced: the copy is kept as a FILE slot (keptCopy).
+    // - a file there cannot be read -> throws; the caller keeps the copy and stops.
+    // `still()` is asked at the start and right before writing: false means the settings copy changed (renamed,
+    // replaced by a newer save) and nothing is written ('skip'). Device clocks are never compared.
+    async migrate(record, { keepRooms = 30, still = () => true } = {}) {
+        return this.run(async () => {
+            if (!still()) return { how: 'skip' };
+            const rec = clone(record);
+            const body = canon(rec);
+            let idx;
+            try { idx = await this.io.get(INDEX); } catch (e) { this.fail(e); }
+            if (validIndex(idx)) { this.entries = idx.saves; this.hadIndex = true; this.onChange(clone(this.entries)); }
+            else if (idx || this.hadIndex) this.fail(new Error('서버의 세이브 목록 파일이 없거나 읽을 수 없어요'));
+            const holds = async e => {
+                let d;
+                try { d = await this.io.get(e.file); } catch (err) { this.fail(err); }
+                const r = recordFrom(d);
+                return !!r && canon(r) === body;
+            };
+            const holdsKept = async (copy) => {
+                const e = this.entries.find(x => x.id === copy.id);
+                if (!e) return false;
+                let d;
+                try { d = await this.io.get(e.file); } catch (err) { this.fail(err); }
+                const r = recordFrom(d);
+                if (r && canon(r) === canon(copy)) return true;
+                this.fail(new Error('설정에서 옮긴 세이브 자리에 다른 내용이 있어요'));
+            };
+            const places = rec.auto ? this.entries.filter(e => e.id === rec.id)
+                : rec.quick ? this.entries.filter(e => e.quick && e.roomHash === rec.roomHash)
+                : this.entries.filter(e => e.id === rec.id);
+            for (const e of places) if (await holds(e)) return { how: 'same', meta: e };
+            let target = rec, how = 'put';
+            if (rec.auto || places.length) {
+                target = keptCopy(rec); how = 'kept';
+                if (await holdsKept(target)) return { how: 'same', meta: this.entries.find(x => x.id === target.id), kept: true };
+            }
+            if (!still()) return { how: 'skip' };
+            const meta = await this.putNow(target, { keepRooms });
+            return { how, meta };
         });
     }
 

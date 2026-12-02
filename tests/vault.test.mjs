@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Vault, INDEX, PREV_INDEX, roomHash, autoName, slotName, quickName, quickId } from '../vault.js';
+import { Vault, INDEX, PREV_INDEX, roomHash, autoName, slotName, quickName, quickId, canon } from '../vault.js';
 
 // In-memory stand-in for the SillyTavern files API. `log` records every write/delete in order.
 function fakeServer({ failPut = () => false, offline = false } = {}) {
@@ -233,4 +233,99 @@ test('QUICK: a copy becomes a manual slot and the QUICK stays; find() locates QU
     s.files.delete(INDEX); s.files.delete(PREV_INDEX);
     const found = await new Vault(s.io).find(RH);
     assert.ok(found.some(e => e.quick && e.file === quickName(RH, 0)));
+});
+
+// ── v0.7.6-a1: moving a save kept in settings to the server never replaces what is there ──
+const listed = v => v.entries.map(e => [e.id, e.updated]);
+const sameDisk = s => JSON.stringify([...s.files.entries()]);
+test('(a1) migrate reads the list again: a newer QUICK written by another device is not replaced', async () => {
+    const s = fakeServer();
+    const A = new Vault(s.io), B = new Vault(s.io);
+    await A.init([]); await A.put(rec({ id: quickId(RH), quick: true, roomHash: RH, updated: 100 }));
+    await B.init([]);                                         // B's list: QUICK@100
+    const newer = rec({ id: quickId(RH), quick: true, roomHash: RH, updated: 300 });
+    await A.put(newer);                                       // another device writes QUICK@300
+    const old = rec({ id: quickId(RH), quick: true, roomHash: RH, updated: 200 });
+    const res = await B.migrate(old);
+    assert.equal(res.how, 'kept');
+    const q = B.entries.filter(e => e.quick && e.roomHash === RH);
+    assert.equal(q.length, 1); assert.equal(q[0].updated, 300);
+    assert.equal(canon((await B.read(q[0]))), canon(newer));
+    const k = B.entries.find(e => e.id.startsWith('kept_'));
+    assert.ok(k && !k.auto && !k.quick && !k.roomHash && k.name.endsWith('(설정에서 옮김)') && k.updated === 200);
+    assert.equal(canon({ ...(await B.read(k)), id: 0, name: 0, auto: 0, quick: 0 }), canon({ ...old, id: 0, name: 0, auto: 0, quick: 0, roomHash: undefined }));
+});
+test('(a1) the same save already on the server: nothing is written', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    const q = rec({ id: quickId(RH), quick: true, roomHash: RH });
+    await v.put(q);
+    const before = sameDisk(s), n = s.log.length;
+    const res = await v.migrate(structuredClone(q));
+    assert.equal(res.how, 'same'); assert.equal(s.log.length, n); assert.equal(sameDisk(s), before);
+    const slot = rec({ id: 'slotX' }); await v.put(slot);
+    assert.equal((await v.migrate(structuredClone(slot))).how, 'same');
+});
+test('(a1) same id and time but different content is not "the same": kept apart', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    const a = rec({ id: 'slotY', updated: 500 }); await v.put(a);
+    const b = { ...structuredClone(a), mem: mem(999) };
+    assert.equal((await v.migrate(b)).how, 'kept');
+    assert.equal(canon(await v.read(v.entries.find(e => e.id === 'slotY'))), canon(a));
+});
+test('(a1) an AUTO from settings never pushes out newer autosaves and never drops out of the list', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    for (const t of [100, 200, 300]) await v.put(rec({ id: 'auto_' + t, auto: true, roomHash: RH, updated: t }));
+    const autos = () => v.entries.filter(e => e.auto).map(e => e.updated).sort();
+    const res = await v.migrate(rec({ id: 'auto_50', auto: true, roomHash: RH, updated: 50 }));
+    assert.equal(res.how, 'kept'); assert.deepEqual(autos(), [100, 200, 300]);
+    // keepRooms 1 and a newer room: put() would have dropped it from the list at once
+    const RB = roomHash('roomB');
+    await v.put(rec({ id: 'auto_b', auto: true, roomHash: RB, room: 'roomB', updated: 900 }), { keepRooms: 1 });
+    const r2 = await v.migrate(rec({ id: 'auto_40', auto: true, roomHash: RH, updated: 40 }), { keepRooms: 1 });
+    assert.equal(r2.how, 'kept'); assert.ok(v.entries.some(e => e.id === r2.meta.id));
+});
+test('(a1) moving the same copy twice makes one kept slot', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    await v.put(rec({ id: quickId(RH), quick: true, roomHash: RH, updated: 300 }));
+    const old = rec({ id: quickId(RH), quick: true, roomHash: RH, updated: 200 });
+    assert.equal((await v.migrate(structuredClone(old))).how, 'kept');
+    const n = v.entries.length, writes = s.log.length;
+    const again = await v.migrate(structuredClone(old));
+    assert.equal(again.how, 'same'); assert.equal(v.entries.length, n); assert.equal(s.log.length, writes);
+    assert.equal(v.entries.filter(e => e.id.startsWith('kept_')).length, 1);
+});
+test('(a1) an empty place takes the save as before (FILE by id, QUICK by room)', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    assert.equal((await v.migrate(rec({ id: 'slotZ' }))).how, 'put');
+    assert.equal((await v.migrate(rec({ id: quickId(RH), quick: true, roomHash: RH }))).how, 'put');
+    assert.deepEqual(v.entries.map(e => e.id).sort(), [quickId(RH), 'slotZ'].sort());
+    assert.ok(v.entries.find(e => e.id === quickId(RH)).quick);
+});
+test('(a1) a copy that changed (still() false) is not written, at the start or right before the write', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    const before = sameDisk(s);
+    assert.equal((await v.migrate(rec({ id: 'slotS' }), { still: () => false })).how, 'skip');
+    let calls = 0;
+    assert.equal((await v.migrate(rec({ id: 'slotS' }), { still: () => ++calls < 2 })).how, 'skip');
+    assert.equal(sameDisk(s), before);
+});
+test('(a1) a file that cannot be read, or a list gone mid-session: throws, nothing written', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    await v.put(rec({ id: quickId(RH), quick: true, roomHash: RH }));
+    const get = s.io.get;
+    s.io.get = async n => { if (n.startsWith('savepoint-quick')) throw new Error('read failed'); return get(n); };
+    const before = sameDisk(s);
+    await assert.rejects(v.migrate(rec({ id: quickId(RH), quick: true, roomHash: RH })));
+    s.io.get = get;
+    s.files.delete(INDEX);
+    await assert.rejects(v.migrate(rec({ id: 'slotQ' })));
+    assert.equal(s.files.has(INDEX), false);
+    assert.equal(JSON.stringify([...s.files.entries()].filter(([k]) => k !== INDEX)), JSON.stringify(JSON.parse(before).filter(([k]) => k !== INDEX)));
 });

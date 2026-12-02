@@ -31,7 +31,7 @@ const KEEP_KEY = 'savepointKeep';
 // a value made for that one release. SillyTavern's own save takes it to the file; a later read that finds the same value on the same
 // message knows the file's "not hidden" is this release (not another device's), see releasedOf.
 const LIVE_KEY = 'savepointLive';
-const VERSION = '0.7.5';
+const VERSION = '0.7.6-a1';
 
 const ctx = () => SillyTavern.getContext();
 const clone = v => structuredClone(v);
@@ -5663,15 +5663,23 @@ async function storeSave(record) {
     }
 }
 // Old settings slots and slots kept locally because the server failed: move them to the server.
+// v0.7.6-a1: vault.migrate reads the server list again and never replaces a save that is there (a different save in
+// the same place, or any AUTO, is kept as a separate FILE slot). The settings copy is dropped only if it is still
+// exactly what was moved (a rename or a newer save in the meantime keeps it for the next time).
 async function migrateLocal() {
     if (!vault.online) return;
-    const list = Object.values(localSaves());
-    for (const rec of list) {
-        const r = { ...rec };
-        if (r.auto && !r.roomHash) r.roomHash = roomHash(r.room);
-        try { await vault.put(r, { keepRooms: num('autoKeep', 1, 500) }); delete localSaves()[rec.id]; saveSettings(); }
-        catch (e) { console.warn('[SavePoint] migrate failed', rec.id, e); break; }
+    let kept = 0;
+    for (const [id, rec] of Object.entries(localSaves())) {
+        const body = canon(rec);
+        const still = () => localSaves()[id] === rec && canon(rec) === body;
+        let res;
+        try { res = await vault.migrate(rec, { keepRooms: num('autoKeep', 1, 500), still }); }
+        catch (e) { console.warn('[SavePoint] migrate failed', id, e); break; }
+        if (res.how === 'skip') continue;
+        if (res.how === 'kept') kept++;
+        if (still()) { delete localSaves()[id]; saveSettings(); }
     }
+    if (kept) toastr.info(`설정에만 있던 세이브 ${kept}개를 서버의 다른 세이브를 덮지 않도록 따로 보관했어요(이름 끝 "설정에서 옮김"). 필요 없으면 지워 주세요.`, 'SavePoint', { timeOut: 12000 });
     render();
 }
 let autosaveTimer = null;

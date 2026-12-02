@@ -155,6 +155,54 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     ok(Object.keys(st.savePoint.localSaves).length === 0 && (await files(page))['savepoint-index.json'], '9. 다음 시작 때 서버로 옮김');
     await page.close();
 
+    // ── 10. (v0.7.6-a1) a settings copy whose place on the server holds a different save: neither is replaced ──
+    {
+        const V = await import(require('url').pathToFileURL(path.join(EXT, 'vault.js')).href);
+        const rh = V.roomHash(room), qid = V.quickId(rh), qfile = V.quickName(rh, 0);
+        const newMem = { ...oldMem, scenes: [{ ...oldMem.scenes[0], title: 'Newer scene' }] };
+        const serverQuick = { id: qid, name: 'Server QUICK', auto: false, quick: true, room, roomHash: rh, char: 'Ari', created: 1, updated: 300, stats: {}, msgCount: 4, pos: null, mem: newMem, version: 'x' };
+        const localQuick = { ...serverQuick, name: 'Settings QUICK', updated: 200, mem: oldMem };
+        const pre = { 'savepoint-index.json': JSON.stringify({ format: 'savepoint-index', updated: 1, saves: [V.metaOf(serverQuick, qfile, 0)] }), [qfile]: JSON.stringify(V.fileBody(serverQuick)) };
+        page = await session({ files: pre, settings: { savePoint: { localSaves: { [qid]: localQuick } } } });
+        await page.waitForTimeout(500);
+        f = await files(page); st = await settingsOf(page);
+        const idx = JSON.parse(f['savepoint-index.json']).saves;
+        const kept = idx.filter(e => e.id.startsWith('kept_'));
+        ok(JSON.parse(f[qfile]).saves[0].name === 'Server QUICK' && idx.filter(e => e.quick).length === 1, '10. 서버의 다른 QUICK은 덮지 않음');
+        ok(kept.length === 1 && kept[0].name === 'Settings QUICK (설정에서 옮김)' && !kept[0].quick && JSON.parse(f[kept[0].file]).saves[0].mem.scenes[0].title === 'Old scene', '10. 설정 사본은 따로 보관 슬롯으로');
+        ok(Object.keys(st.savePoint.localSaves).length === 0, '10. 옮긴 뒤 설정 사본은 지움');
+        ok(await page.evaluate(() => toastr.log.some(([k, m]) => k === 'info' && m.includes('따로 보관'))), '10. 따로 보관했다는 알림 한 번');
+        // the same old copy comes back (another device's older settings): no second kept slot
+        await page.evaluate(c => { __savePoint.settings().localSaves[c.id] = c; return __savePoint.migrateLocal(); }, localQuick);
+        f = await files(page);
+        ok(JSON.parse(f['savepoint-index.json']).saves.filter(e => e.id.startsWith('kept_')).length === 1 && Object.keys((await settingsOf(page)).savePoint.localSaves).length === 0, '10. 같은 사본이 다시 와도 보관 슬롯은 하나');
+        // renamed while it was being moved (the rename changes the same object): the renamed copy is kept, nothing written for it
+        const slot = { id: 'slotR', name: 'Before', auto: false, room, char: 'Ari', created: 5, updated: 5, stats: {}, msgCount: 1, pos: null, mem: oldMem, version: 'x' };
+        await page.evaluate(c => { __savePoint.settings().localSaves[c.id] = c; M.fileDelay['savepoint-index.json'] = 600; window.__mig = __savePoint.migrateLocal(); }, slot);
+        await page.waitForTimeout(250);
+        await page.evaluate(() => { __savePoint.settings().localSaves.slotR.name = 'After'; });
+        await page.evaluate(() => window.__mig);
+        await page.evaluate(() => { M.fileDelay = {}; });
+        f = await files(page); st = await settingsOf(page);
+        ok(st.savePoint.localSaves.slotR?.name === 'After' && !JSON.parse(f['savepoint-index.json']).saves.some(e => e.id === 'slotR'), '10. 옮기는 중 이름을 바꾸면 바꾼 사본을 남김');
+        await page.evaluate(() => __savePoint.migrateLocal());
+        f = await files(page); st = await settingsOf(page);
+        ok(!st.savePoint.localSaves.slotR && JSON.parse(f['savepoint-index.json']).saves.find(e => e.id === 'slotR')?.name === 'After', '10. 다음 옮기기에서 바꾼 이름으로 옮김');
+        // renamed after the write started (the check before writing passed): the settings copy is not dropped
+        await page.evaluate(c => {
+            __savePoint.settings().localSaves[c.id] = c;
+            const f0 = window.fetch;
+            window.fetch = async (u, o) => { if (String(u) === '/api/files/upload' && String(o?.body || '').includes('savepoint-slot-slotW')) { window.fetch = f0; window.__writing = true; await new Promise(r => setTimeout(r, 600)); } return f0(u, o); };
+            window.__mig = __savePoint.migrateLocal();
+        }, { ...slot, id: 'slotW', name: 'Before' });
+        await page.waitForFunction(() => window.__writing);
+        await page.evaluate(() => { __savePoint.settings().localSaves.slotW.name = 'After'; });
+        await page.evaluate(() => window.__mig);
+        st = await settingsOf(page);
+        ok(st.savePoint.localSaves.slotW?.name === 'After', '10. 쓰는 중 이름을 바꿔도 바꾼 사본은 지우지 않음');
+        await page.close();
+    }
+
     console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
     await browser.close(); srv.close();
     process.exit(failures ? 1 : 0);
