@@ -348,3 +348,48 @@ test('(a2) a kept slot the user renamed: the same copy coming back is recognised
     s.files.set(e.file, body);
     await assert.rejects(v.migrate(structuredClone(old)));
 });
+// v0.7.6-a3: a page whose start could not read the server tries again (reads only, never writes).
+const downable = s => { let down = true; const get = s.io.get; s.io.get = async n => { if (down) throw new Error('offline'); return get(n); }; return { up: () => { down = false; }, down: () => { down = true; } }; };
+test('(a3) reconnect: still down -> offline; back with a list -> online with that list, nothing written', async () => {
+    const s = fakeServer();
+    const w = new Vault(s.io); await w.init([]); await w.put(rec({ id: 'there' }));
+    const net = downable(s);
+    let cache = null;
+    const v = new Vault(s.io, { onChange: list => { cache = list; } });
+    await v.init([]);
+    assert.equal(v.online, false);
+    const writes = s.log.length;
+    assert.equal(await v.reconnect([]), false); assert.equal(v.online, false); assert.match(v.error, /offline/);
+    net.up();
+    assert.equal(await v.reconnect([]), true);
+    assert.equal(v.online, true); assert.equal(v.hadIndex, true); assert.equal(v.error, null);
+    assert.deepEqual(v.entries.map(e => e.id), ['there']); assert.deepEqual(cache.map(e => e.id), ['there']);
+    assert.equal(s.log.length, writes);
+    // already online: true without reading
+    const get = s.io.get; let reads = 0; s.io.get = async n => { reads++; return get(n); };
+    assert.equal(await v.reconnect([]), true); assert.equal(reads, 0);
+});
+test('(a3) reconnect: no list and an empty cache is a fresh server (online, empty); no list but a cache naming saves stays offline', async () => {
+    const s = fakeServer(); const net = downable(s);
+    const v = new Vault(s.io); await v.init([]); net.up();
+    assert.equal(await v.reconnect([]), true); assert.deepEqual(v.entries, []); assert.equal(s.log.length, 0);
+    const s2 = fakeServer(); const net2 = downable(s2);
+    const v2 = new Vault(s2.io); await v2.init([]); net2.up();
+    const cache = [{ id: 'gone', file: slotName('gone'), updated: 1 }];
+    assert.equal(await v2.reconnect(cache), false); assert.equal(v2.online, false); assert.match(v2.error, /목록 파일/);
+    assert.equal(s2.log.length, 0);
+    // a page that had a list before does not take a missing one as a fresh server
+    const s3 = fakeServer(); const v3 = new Vault(s3.io); await v3.init([]); await v3.put(rec({ id: 'k' }));
+    v3.online = false; s3.files.delete(INDEX); const n3 = s3.log.length;
+    assert.equal(await v3.reconnect([]), false); assert.equal(s3.log.length, n3);
+});
+test('(a3) after a reconnect, a save writes over the list read then (with the previous list kept), not an empty one', async () => {
+    const s = fakeServer();
+    const w = new Vault(s.io); await w.init([]); await w.put(rec({ id: 'old1' }));
+    const net = downable(s);
+    const v = new Vault(s.io); await v.init([]); net.up();
+    await v.reconnect([]);
+    await v.put(rec({ id: 'new1' }));
+    assert.deepEqual(s.files.get(INDEX).saves.map(e => e.id).sort(), ['new1', 'old1']);
+    assert.deepEqual(s.files.get(PREV_INDEX).saves.map(e => e.id), ['old1']);
+});

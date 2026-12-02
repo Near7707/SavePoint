@@ -123,6 +123,28 @@ export class Vault {
         });
     }
 
+    // v0.7.6-a3: try the server again on a page whose start could not read it (a save asks; see index.js vaultUsable).
+    // It reads the list only and never writes: rebuilding a missing list from the settings cache stays a start-time
+    // step (init), as a page that is already running does not rebuild a list.
+    // - the list is there -> online with it.
+    // - no list (or not a list) and nothing in the cache: a server never used here -> online with an empty list, as at the start.
+    // - no list but the cache names saves, or this page had a list before -> stays offline (a reload checks again).
+    async reconnect(cache = []) {
+        return this.run(async () => {
+            if (this.online) return true;
+            let idx;
+            try { idx = await this.io.get(INDEX); } catch (e) { this.error = String(e?.message || e); return false; }
+            if (validIndex(idx)) { this.entries = idx.saves; this.hadIndex = true; }
+            else if (this.hadIndex || (cache || []).some(e => plain(e) && typeof e.file === 'string' && fileOk(e.file))) {
+                this.error = '서버의 세이브 목록 파일을 찾지 못했어요. 새로고침하면 다시 확인해요';
+                return false;
+            } else this.entries = [];
+            this.online = true; this.error = null;
+            this.onChange(clone(this.entries));
+            return true;
+        });
+    }
+
     // Store a full record (with mem). Autosaves rotate per room; manual slots overwrite their file.
     async put(record, opts = {}) {
         return this.run(() => this.putNow(record, opts));

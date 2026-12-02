@@ -31,7 +31,7 @@ const KEEP_KEY = 'savepointKeep';
 // a value made for that one release. SillyTavern's own save takes it to the file; a later read that finds the same value on the same
 // message knows the file's "not hidden" is this release (not another device's), see releasedOf.
 const LIVE_KEY = 'savepointLive';
-const VERSION = '0.7.6-a2';
+const VERSION = '0.7.6-a3';
 
 const ctx = () => SillyTavern.getContext();
 const clone = v => structuredClone(v);
@@ -5569,7 +5569,7 @@ async function clearRoom() {
 // Slots and autosaves live as files in the SillyTavern server's user files folder. The server's
 // savepoint-index.json is the list; settings.slotCache is only a copy of it for quick display.
 // When the server cannot be written, a slot is kept in settings.localSaves (with its memory) and
-// moved to the server on a later start.
+// moved to the server later (v0.7.6-a3: after the next save that reaches the server, or on a later start).
 
 function serverHeaders() {
     const c = ctx();
@@ -5645,14 +5645,45 @@ function saveRecord(st, name, id = newId(), auto = false, { quick = false } = {}
         pos: { lastIndex: st.lastIndex, digest: digest(st.hashes) }, mem: clone(st.mem), version: VERSION,
     };
 }
+// v0.7.6-a3: a page whose start could not use the server storage checks it again when a save comes (not on a timer):
+// one read of the list at a time, and none within `gap` ms of a failed try (autosaves in a row make no burst of requests).
+const vaultRetry = { gap: 30000, at: 0, p: null };
+function vaultUsable() {
+    if (vault.online) return Promise.resolve(true);
+    if (!vault.ready) return Promise.resolve(false);
+    if (vaultRetry.p) return vaultRetry.p;
+    if (Date.now() - vaultRetry.at < vaultRetry.gap) return Promise.resolve(false);
+    const p = vault.reconnect(settings().slotCache).catch(() => false).then(ok => {
+        if (vaultRetry.p === p) vaultRetry.p = null;
+        if (!ok) vaultRetry.at = Date.now();
+        render();
+        return ok;
+    });
+    vaultRetry.p = p;
+    return p;
+}
+// v0.7.6-a3: once a save reached the server (or the storage came back), the copies left in settings move over in the
+// background (vault.migrate keeps each one safe). One run at a time; a request during a run asks for one more after it.
+// It starts only after the save that asked for it is stored and its own settings copies are dropped, so that save never
+// meets an older copy of itself.
+const migrating = { p: null, again: false };
+function migrateSoon() {
+    if (migrating.p) { migrating.again = true; return migrating.p; }
+    if (!vault.online || !Object.keys(localSaves()).length) return Promise.resolve();
+    migrating.p = (async () => {
+        do { migrating.again = false; await migrateLocal(); } while (migrating.again && vault.online && Object.keys(localSaves()).length);
+    })().catch(e => console.warn('[SavePoint] migrate', e)).finally(() => { migrating.p = null; });
+    return migrating.p;
+}
 // Store on the server; if that fails, keep it in settings and say so.
 async function storeSave(record) {
     try {
-        if (!vault.ready || !vault.online) throw new Error(vault.error || '서버 저장소를 쓸 수 없어요');
+        if (!(await vaultUsable())) throw new Error(vault.error || '서버 저장소를 쓸 수 없어요');
         const meta = await vault.put(record, { keepRooms: num('autoKeep', 1, 500) });
         delete localSaves()[record.id];
         if (record.auto) for (const k of Object.keys(localSaves())) if (localSaves()[k].auto && localSaves()[k].roomHash === record.roomHash) delete localSaves()[k];
         saveSettings();
+        migrateSoon();
         return { meta, local: false };
     } catch (e) {
         console.warn('[SavePoint] server save failed', e);
@@ -7198,7 +7229,7 @@ function worldHtml(st) {
 }
 function vaultLine() {
     if (!vault.ready) return '<div class="sp-dim">서버 백업 확인 중…</div>';
-    if (!vault.online) return `<div class="sp-warn">서버 백업을 쓸 수 없어요. 세이브는 설정에만 저장돼요. (${esc(vault.error || '')})</div>`;
+    if (!vault.online) return `<div class="sp-warn">서버 백업을 쓸 수 없어요. 세이브는 설정에만 저장되고, 다음 세이브 때 다시 연결해 봐요. (${esc(vault.error || '')})</div>`;
     if (vault.error) return `<div class="sp-warn">마지막 서버 백업 실패: ${esc(vault.error)}</div>`;
     const local = Object.keys(localSaves()).length;
     return `<div class="sp-dim">서버 백업 ${vault.lastBackup ? `마지막 ${new Date(vault.lastBackup).toLocaleTimeString()}` : '사용 중'} · 슬롯 ${vault.entries.length}개${local ? ` · <span class="sp-warn">설정에만 있는 슬롯 ${local}개</span>` : ''}</div>`;
@@ -8800,9 +8831,9 @@ jQuery(() => {
     for (const t of ['CONNECTION_PROFILE_UPDATED', 'CONNECTION_PROFILE_DELETED', 'CONNECTION_PROFILE_CREATED']) on(t, () => { fillProfiles(); updateSettingsSummaries(); });
     onChatChanged(); paintKeepSoon();
     // Server-side save slots: the server index is the list; then move any settings-only slots over.
-    vault.init(settings().slotCache).then(migrateLocal).catch(e => console.warn('[SavePoint] vault', e)).finally(() => render(true));
+    vault.init(settings().slotCache).then(migrateSoon).catch(e => console.warn('[SavePoint] vault', e)).finally(() => render(true));
 });
 
 // Exposed for regression checks only.
 // v0.7.0-a: `adoptPage` — tests only: a memory a test wrote on the page itself (setup, not SavePoint's change) is taken as the queue's.
-globalThis.__savePoint = { adoptPage: () => trustQueue(), home: () => home, gate: () => gate, roomStatus, sameRoom, linkHome, recheckHome, lootShown, persistSoon, transact, commitEdit, toggleKeep, paintKeep, repairKeep, state, settings, summarize, listSaves, vault, migrateLocal, autoCollect, autoBlocked, autoCount, scheduleAuto, undo, loadSave, reconcile, syncHide, refreshInjection, handle, ui, render, estTokens, recordLine, reportText, addLoot, queueHtml, installLootBar, openLootDialog, fillSettings, fitRoom, sendRetry: () => sendRetry, sendPrep: () => sendPrep };
+globalThis.__savePoint = { adoptPage: () => trustQueue(), home: () => home, gate: () => gate, roomStatus, sameRoom, linkHome, recheckHome, lootShown, persistSoon, transact, commitEdit, toggleKeep, paintKeep, repairKeep, state, settings, summarize, listSaves, vault, migrateLocal, migrateSoon, vaultRetry, autoCollect, autoBlocked, autoCount, scheduleAuto, undo, loadSave, reconcile, syncHide, refreshInjection, handle, ui, render, estTokens, recordLine, reportText, addLoot, queueHtml, installLootBar, openLootDialog, fillSettings, fitRoom, sendRetry: () => sendRetry, sendPrep: () => sendPrep };

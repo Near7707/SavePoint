@@ -32,10 +32,10 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     const browser = await chromium.launch();
     const URL = `http://localhost:${srv.address().port}/`;
     // Open a fresh page (a new SillyTavern session) with optional preset settings / server files.
-    async function session({ settings, files, serverDown, width = 390 } = {}) {
+    async function session({ settings, files, serverDown, vaultDown, width = 390 } = {}) {
         const page = await browser.newPage({ viewport: { width, height: 844 } });
         page.on('pageerror', e => { console.log('PAGE ERROR', e.message); failures++; });
-        await page.addInitScript(([s, f, d]) => { if (s) window.__presetSettings = s; if (f) window.__presetFiles = f; if (d) window.__presetServerDown = true; }, [settings || null, files || null, !!serverDown]);
+        await page.addInitScript(([s, f, d, v]) => { if (s) window.__presetSettings = s; if (f) window.__presetFiles = f; if (d) window.__presetServerDown = true; if (v) window.__presetVaultDown = true; }, [settings || null, files || null, !!serverDown, !!vaultDown]);
         await page.goto(URL);
         await page.waitForFunction(() => !!globalThis.__savePoint && __savePoint.vault.ready);
         await page.waitForTimeout(300);
@@ -200,6 +200,47 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
         await page.evaluate(() => window.__mig);
         st = await settingsOf(page);
         ok(st.savePoint.localSaves.slotW?.name === 'After', '10. 쓰는 중 이름을 바꿔도 바꾼 사본은 지우지 않음');
+        await page.close();
+    }
+
+    // ── 11. (v0.7.6-a3) the save slots' server was down when the page started: a later save checks it again ──
+    {
+        const V = await import(require('url').pathToFileURL(path.join(EXT, 'vault.js')).href);
+        const roomB = JSON.stringify(['ari.png', 'chatB']), rhB = V.roomHash(roomB), qidB = V.quickId(rhB), qfileB = V.quickName(rhB, 0);
+        const newMem = { ...oldMem, scenes: [{ ...oldMem.scenes[0], title: 'Newer scene' }] };
+        const serverQuickB = { id: qidB, name: 'Server QUICK B', auto: false, quick: true, room: roomB, roomHash: rhB, char: 'Ari', created: 1, updated: 300, stats: {}, msgCount: 4, pos: null, mem: newMem, version: 'x' };
+        const localQuickB = { ...serverQuickB, name: 'Settings QUICK B', updated: 200, mem: oldMem };
+        const slotM = { id: 'm11', name: 'Kept slot', auto: false, room, char: 'Ari', created: 1, updated: 2, stats: {}, msgCount: 1, pos: null, mem: oldMem, version: 'x' };
+        page = await session({ vaultDown: true, settings: { savePoint: { localSaves: { m11: slotM, [qidB]: localQuickB } } } });
+        await page.evaluate(() => {
+            window.__idxReads = 0;
+            const f0 = window.fetch;
+            window.fetch = (u, o) => { if (String(u).includes('/user/files/savepoint-index.json')) window.__idxReads++; return f0(u, o); };
+        });
+        ok((await page.evaluate(() => __savePoint.vault.online)) === false, '11. 시작 때 세이브 서버가 안 되면 오프라인');
+        // a save while it is still down: one more read of the list, then the save stays in settings
+        await page.evaluate(() => { M.add(12); return __savePoint.handle('run'); });
+        await page.waitForTimeout(1800);
+        st = await settingsOf(page);
+        let r = await page.evaluate(() => ({ reads: window.__idxReads, online: __savePoint.vault.online }));
+        ok(r.reads === 1 && !r.online && Object.values(st.savePoint.localSaves).some(x => x.auto), `11. 아직 안 되면 목록을 한 번 더 읽어 보고 세이브는 설정에 (${r.reads})`);
+        // another save within the gap: no second read
+        await page.evaluate(() => { M.add(2); return __savePoint.handle('run'); });
+        await page.waitForTimeout(1800);
+        ok((await page.evaluate(() => window.__idxReads)) === 1, '11. 실패 뒤 짧은 간격 안에는 다시 읽지 않음');
+        // meanwhile another device wrote a newer QUICK for room B; then the server comes back
+        await page.evaluate(([q, qf, idx]) => { M.files.set(qf, JSON.stringify(q.body)); M.files.set('savepoint-index.json', idx); M.vaultDown = false; if (__savePoint.vaultRetry) __savePoint.vaultRetry.at = 0; },
+            [{ body: V.fileBody(serverQuickB) }, qfileB, JSON.stringify({ format: 'savepoint-index', updated: 1, saves: [V.metaOf(serverQuickB, qfileB, 0)] })]);
+        await page.evaluate(() => { M.add(2); return __savePoint.handle('run'); });
+        await page.waitForTimeout(1800);
+        await page.waitForFunction(() => !Object.keys(__savePoint.settings().localSaves).length, null, { timeout: 5000 }).catch(() => {});   /* moved by itself after the save */
+        f = await files(page); st = await settingsOf(page);
+        const idx = JSON.parse(f['savepoint-index.json']).saves;
+        r = await page.evaluate(() => ({ online: __savePoint.vault.online }));
+        ok(r.online && idx.some(e => e.auto && e.roomHash === V.roomHash(room)), '11. 다시 연결되면 다음 세이브는 서버로');
+        ok(idx.some(e => e.id === 'm11') && !st.savePoint.localSaves.m11, '11. 설정에만 있던 슬롯도 서버로 옮기고 설정에서 지움');
+        ok(JSON.parse(f[qfileB]).saves[0].name === 'Server QUICK B' && idx.some(e => e.id.startsWith('kept_') && e.name === 'Settings QUICK B (설정에서 옮김)'), '11. 다른 기기가 쓴 더 새 QUICK은 덮지 않고 설정 사본은 따로 보관');
+        ok(Object.keys(st.savePoint.localSaves).length === 0, '11. 설정에 남은 세이브 없음');
         await page.close();
     }
 
