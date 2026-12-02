@@ -329,3 +329,22 @@ test('(a1) a file that cannot be read, or a list gone mid-session: throws, nothi
     assert.equal(s.files.has(INDEX), false);
     assert.equal(JSON.stringify([...s.files.entries()].filter(([k]) => k !== INDEX)), JSON.stringify(JSON.parse(before).filter(([k]) => k !== INDEX)));
 });
+test('(a2) a kept slot the user renamed: the same copy coming back is recognised, nothing more is written', async () => {
+    const s = fakeServer();
+    const v = new Vault(s.io); await v.init([]);
+    await v.put(rec({ id: quickId(RH), quick: true, roomHash: RH, updated: 300 }));
+    const old = rec({ id: quickId(RH), quick: true, roomHash: RH, updated: 200 });
+    const first = await v.migrate(structuredClone(old));
+    assert.equal(first.how, 'kept');
+    await v.rename(first.meta.id, 'Renamed by the user');
+    const n = v.entries.length, writes = s.log.length;
+    const again = await v.migrate(structuredClone(old));
+    assert.equal(again.how, 'same'); assert.equal(v.entries.length, n); assert.equal(s.log.length, writes);
+    assert.equal(v.entries.find(e => e.id === first.meta.id).name, 'Renamed by the user');
+    // anything else different in that place still stops the move
+    const e = v.entries.find(x => x.id === first.meta.id);
+    const body = JSON.parse(JSON.stringify(s.files.get(e.file)));
+    body.saves[0].mem = mem(777);
+    s.files.set(e.file, body);
+    await assert.rejects(v.migrate(structuredClone(old)));
+});

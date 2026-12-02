@@ -200,7 +200,9 @@ export class Vault {
                 let d;
                 try { d = await this.io.get(e.file); } catch (err) { this.fail(err); }
                 const r = recordFrom(d);
-                if (r && canon(r) === canon(copy)) return true;
+                // v0.7.6-a2: the user may have renamed the kept slot; its name alone does not make it another save.
+                const unnamed = x => canon({ ...x, name: undefined });
+                if (r && unnamed(r) === unnamed(copy)) return true;
                 this.fail(new Error('설정에서 옮긴 세이브 자리에 다른 내용이 있어요'));
             };
             const places = rec.auto ? this.entries.filter(e => e.id === rec.id)
