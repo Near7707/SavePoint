@@ -65,7 +65,7 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     await sleep(3700);
 
     // 3. leaving the room mid-save: the notice names the room and what was saved; the room is remembered
-    await ev(() => { M.add(60, i => `Long message ${i} ${'words '.repeat(60)}`); M.settings.savePoint.inputChars = 23500;   /* tight on purpose: just above the fixed format (v0.6.34, v0.6.39, v0.6.40) */ });
+    await ev(() => { M.add(60, i => `Long message ${i} ${'words '.repeat(60)}`); M.settings.savePoint.inputChars = 23580;   /* tight on purpose: just above the fixed format (v0.6.34, v0.6.39, v0.6.40; +80 for the v0.7.7-a2 format line) */ });
     const roomA = await ev(() => ({ chat: M.chat, meta: M.meta, key: JSON.stringify(['ari.png', M.chatId]) }));
     // v0.7.0-b2c2a (G): the room is left while the first batch's chat file write is on its way (its answer held a little), so
     // that write's check is always cut off by the move (before: only when the timing happened to fall there).

@@ -28,7 +28,7 @@ const diagnosticsCode = section('function requestLines(', '\nfunction reportText
 class Cancelled extends Error {}
 class RequestTimeout extends Error {}
 
-function harness({ count = 40, chars = 1000, limit = 22500, failAt = Infinity, cancelAt = Infinity } = {}) {
+function harness({ count = 40, chars = 1000, limit = 23000, failAt = Infinity, cancelAt = Infinity } = {}) {
     const chat = Array.from({ length: count }, (_, n) => ({ name: 'Speaker', mes: 'a'.repeat(chars) + ` END${n}`, extra: {} }));
     const st = { mem: core.emptyMem(), lastIndex: -1, hashes: [], history: [], rev: 0 };
     const s = { guide: prompts.DEFAULT_GUIDE, inputChars: limit, profileId: 'fake', responseLength: 8000 };

@@ -451,6 +451,43 @@ export function normalizeResult(data, { mem, chunk } = {}) {
             cur.start = to; prevStart = to;
         }
     }
+    // v0.7.7-a2 (real use: two failed checkpoints in a row, each over one point that cited only messages of another scene of the
+    // same reply): such a point is moved to the scene whose messages it cites, when every message it cites is in that one scene
+    // of this reply. The scenes split the batch without overlap, so the place is settled by the reply itself. Nothing is moved
+    // when the starts are not all clean, when the cited messages spread over scenes or lie outside every scene, or when moving
+    // would leave its scene with no point (then the scene's bounds, not the point, are likely wrong). A point whose text is
+    // already in that scene is not written twice: the one there keeps both points' messages and is key if either was.
+    if (chunk && Array.isArray(chunk.indices) && scenes.length > 1 && scenes.every(wellFormed)) {
+        const num = v => (typeof v === 'string' && /^#?\d+$/.test(v.trim()) ? Number(v.trim().replace('#', '')) : v);
+        const starts = scenes.map((sc, i) => (i === 0 ? chunk.from : num(sc.start)));
+        const clean = starts.every((st, i) => Number.isInteger(st) && (i === 0 || st > starts[i - 1]));
+        if (clean) {
+            const hi = i => (i + 1 < starts.length ? starts[i + 1] - 1 : chunk.to);
+            const inside = (m, i) => m >= starts[i] && m <= hi(i);
+            const cites = p => (plain(p) && Array.isArray(p.msgs) ? p.msgs.map(num).filter(Number.isInteger) : []);
+            const first = p => Math.min(...cites(p));
+            for (let i = 0; i < scenes.length; i++) {
+                const sc = scenes[i];
+                for (let j = 0; j < sc.points.length; j++) {
+                    const p = sc.points[j], nums = cites(p);
+                    if (!nums.length || nums.length !== (Array.isArray(p?.msgs) ? p.msgs.length : 0) || !nums.every(m => !inside(m, i))) continue;
+                    const to = scenes.findIndex((_, k) => nums.every(m => inside(m, k)));
+                    if (to < 0 || sc.points.length < 2) continue;
+                    const dest = scenes[to].points;
+                    const same = dest.find(q => plain(q) && str(q.text) && norm(q.text) === norm(p.text));
+                    if (same) {
+                        if (Array.isArray(same.msgs)) same.msgs = [...new Set([...same.msgs, ...p.msgs])];
+                        if (p.key === true) same.key = true;
+                    } else {
+                        const at = dest.findIndex(q => cites(q).length && first(q) > first(p));
+                        dest.splice(at < 0 ? dest.length : at, 0, p);
+                    }
+                    sc.points.splice(j, 1); j--;
+                    notes.push(`point:${i + 1}>${to + 1}${same ? ':same' : ''}`);
+                }
+            }
+        }
+    }
     // Names -> ids
     const declared = (Array.isArray(data.entities) ? data.entities : []).filter(e => plain(e) && str(e.ref) && !str(e.id));
     const isRef = v => typeof v === 'string' && (declared.some(e => str(e.ref) === v.trim()) || mem.entities.some(x => x.id === v.trim()));

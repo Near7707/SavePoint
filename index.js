@@ -31,7 +31,7 @@ const KEEP_KEY = 'savepointKeep';
 // a value made for that one release. SillyTavern's own save takes it to the file; a later read that finds the same value on the same
 // message knows the file's "not hidden" is this release (not another device's), see releasedOf.
 const LIVE_KEY = 'savepointLive';
-const VERSION = '0.7.7-a1';
+const VERSION = '0.7.7-a2';
 
 const ctx = () => SillyTavern.getContext();
 const clone = v => structuredClone(v);
@@ -4400,6 +4400,8 @@ async function extractChunk(mem, chunk, run, { note = '', expectContinue } = {})
         const titles = fixes.filter(f => f.startsWith('title:')).length, outlines = fixes.filter(f => f.startsWith('outline:')).length;
         if (titles) said.push(`제목 ${titles}개를 임시로 보완했어요`);
         if (outlines) said.push(`개요 ${outlines}개를 포인트로 임시 보완했어요`);
+        const points = fixes.filter(f => f.startsWith('point:')).length;
+        if (points) said.push(`다른 장면의 메시지를 근거로 단 요약 ${points}줄을 그 장면으로 옮겼어요`);
         const places = fixes.filter(f => f.startsWith('place:')).length;
         if (places) said.push(`장소를 물건으로 적은 기록 ${places}개를 장소 기록으로 고쳤어요`);
         const named = fixes.filter(f => f.startsWith('autoname:')).map(f => f.split(':').slice(2).join(':'));

@@ -32,18 +32,18 @@ test('a name shared by two entities is not guessed', () => {
     assert.ok(validateResult(data, { mem, chunk: chunkOf(0, 1) }).some(e => e.includes('"Pip"')));
 });
 
-test('a point keeps only message numbers inside its own scene; one with none inside is rejected', () => {
+test('a point keeps only message numbers inside its own scene; one with none inside goes to its scene (v0.7.7-a2)', () => {
     const mem = emptyMem();
     const data = { scenes: [
         { scene: 'new', title: 'A', outline: 'O', points: [pt('round', [52, 53, 55]), pt('tea', [55])] },
         { scene: 'new', start: 55, title: 'B', outline: 'O', points: [pt('tea', [55])] },
     ] };
-    normalizeResult(data, { mem, chunk: chunkOf(50, 56) });
+    const notes = normalizeResult(data, { mem, chunk: chunkOf(50, 56) });
     assert.deepEqual(data.scenes[0].points[0].msgs, [52, 53]);
-    assert.deepEqual(data.scenes[0].points[1].msgs, [55]);
-    const errors = validateResult(data, { mem, chunk: chunkOf(50, 56) });
-    assert.ok(errors.some(e => e.startsWith('scenes[0].points[1] cites only messages outside this scene (#50-#54)')));
-    data.scenes[0].points.pop();
+    // before v0.7.7-a2 the second point stayed and was rejected; now it is the same text as one in scene B: written once
+    assert.equal(data.scenes[0].points.length, 1);
+    assert.deepEqual(data.scenes[1].points.map(p => [p.text, p.msgs]), [['tea', [55]]]);
+    assert.ok(notes.includes('point:1>2:same'));
     assert.deepEqual(validateResult(data, { mem, chunk: chunkOf(50, 56) }), []);
     const { mem: next } = applyResult(mem, data, chunkOf(50, 56));
     assert.equal(next.scenes[0].segs[0].points.length, 1);
@@ -156,4 +156,62 @@ test('a22: a ref made from an id-like "id" stays allowed in the declared copy (G
     const { mem: next } = applyResult(mem, got.data, chunk);
     assert.deepEqual(next.entities.map(e => [e.type, e.name]).sort(), [['item', 'paper kite'], ['person', 'Theo']]);
     assert.equal(declaredCopy(data, [...errors, 'scenes[0].title is empty.'], { mem, chunk }), null);
+});
+
+// v0.7.7-a2 (real use: checkpoints failed over one point that cited only messages of another scene of the same reply)
+const twoScenes = (a, b, c) => ({ scenes: [
+    { scene: 'new', title: 'A', outline: 'O', points: a },
+    { scene: 'new', start: 54, title: 'B', outline: 'O', points: b },
+    ...(c ? [{ scene: 'new', start: 57, title: 'C', outline: 'O', points: c }] : []),
+] });
+test('(a2) a point citing only messages of another scene is moved there, in message order', () => {
+    const data = twoScenes([pt('door', [50]), pt('rain', [55])], [pt('lamp', [54]), pt('tea', [56])]);
+    const notes = normalizeResult(data, { mem: emptyMem(), chunk: chunkOf(50, 56) });
+    assert.deepEqual(data.scenes[0].points.map(p => p.text), ['door']);
+    assert.deepEqual(data.scenes[1].points.map(p => p.text), ['lamp', 'rain', 'tea']);
+    assert.ok(notes.includes('point:1>2'));
+    assert.deepEqual(validateResult(data, { mem: emptyMem(), chunk: chunkOf(50, 56) }), []);
+    const { mem } = applyResult(emptyMem(), data, chunkOf(50, 56));
+    assert.equal(mem.scenes.length, 2);
+    // a later scene's point citing an earlier scene goes back too
+    const back = twoScenes([pt('door', [50])], [pt('lamp', [54]), pt('note', [51, 52])]);
+    normalizeResult(back, { mem: emptyMem(), chunk: chunkOf(50, 56) });
+    assert.deepEqual(back.scenes.map(s => s.points.map(p => p.text)), [['door', 'note'], ['lamp']]);
+});
+test('(a2) nothing is moved when the place is not settled; the reply is asked again as before', () => {
+    const v = d => validateResult(d, { mem: emptyMem(), chunk: chunkOf(50, 60) });
+    const outside = e => e.some(x => x.includes('cites only messages outside this scene'));
+    // spread over two other scenes
+    let d = twoScenes([pt('door', [50]), pt('both', [55, 58])], [pt('lamp', [54])], [pt('end', [57])]);
+    normalizeResult(d, { mem: emptyMem(), chunk: chunkOf(50, 60) });
+    assert.equal(d.scenes[0].points.length, 2); assert.ok(outside(v(d)));
+    // it is the only point of its scene (the scene bounds are more likely wrong)
+    d = twoScenes([pt('rain', [55])], [pt('lamp', [54])]);
+    assert.ok(!normalizeResult(d, { mem: emptyMem(), chunk: chunkOf(50, 60) }).some(n => n.startsWith('point:')));
+    assert.ok(outside(v(d)));
+    // a start that is not clean
+    for (const start of ['soon', 50]) {
+        d = twoScenes([pt('door', [50]), pt('rain', [55])], [pt('lamp', [54])]); d.scenes[1].start = start;
+        assert.ok(!normalizeResult(d, { mem: emptyMem(), chunk: chunkOf(50, 60) }).some(n => n.startsWith('point:')), String(start));
+    }
+    // a cited number outside the batch, or one that is not a number
+    for (const msgs of [[99], [55, 'x']]) {
+        d = twoScenes([pt('door', [50]), pt('rain', msgs)], [pt('lamp', [54])]);
+        assert.ok(!normalizeResult(d, { mem: emptyMem(), chunk: chunkOf(50, 60) }).some(n => n.startsWith('point:')), JSON.stringify(msgs));
+        assert.equal(d.scenes[0].points.length, 2);
+    }
+});
+test('(a2) the same point already in that scene is written once, keeping both evidence and key', () => {
+    const p = { text: 'Tea  was poured.', kind: 'moment', key: true, msgs: ['#55'] };
+    const data = twoScenes([pt('door', [50]), p], [{ text: 'tea was poured.', kind: 'moment', key: false, msgs: [56] }]);
+    const notes = normalizeResult(data, { mem: emptyMem(), chunk: chunkOf(50, 56) });
+    assert.ok(notes.includes('point:1>2:same'));
+    assert.equal(data.scenes[1].points.length, 1);
+    assert.equal(data.scenes[1].points[0].key, true);
+    assert.deepEqual(data.scenes[1].points[0].msgs.map(String).sort(), ['#55', '56']);
+    assert.deepEqual(validateResult(data, { mem: emptyMem(), chunk: chunkOf(50, 56) }), []);
+});
+test('(a2) the output format says a spirit or living object that acts on its own is a person', async () => {
+    const { OUTPUT_FORMAT } = await import('../prompts.js');
+    assert.match(OUTPUT_FORMAT, /A spirit or living object that speaks or acts on its own is a "person"\./);
 });

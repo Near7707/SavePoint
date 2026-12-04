@@ -169,7 +169,7 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
             M.settings.savePoint.check = false; M.add(21); M.badJson = true;
             await __savePoint.autoCollect();
             const st = __savePoint.state();
-            const lines = Array.from({ length: 30 }, (_, i) => `changes[${i}] ("A long made-up record text that keeps going for a while").who[1] "new${i}" (Lantern ${i}) is a item, but must be a person. Only people can be listed here.`);
+            const lines = Array.from({ length: 30 }, (_, i) => `changes[${i}] ("A long made-up record text that keeps going for a while").who[1] "new${i}" (Kite ${i}) is a item, but must be a person. Only people can be listed here.`);
             st.autoFail.detail.push(...lines); __savePoint.ui.lastError.detail.push(...lines); __savePoint.adoptPage();
             M.settings.savePoint.hudOpen = true;
             if (!__savePoint.ui.open) document.querySelector('#sp_open').click();
@@ -184,12 +184,39 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
                 scrolls: more.scrollHeight > more.clientHeight + 1, moreH: more.clientHeight, vh: innerHeight,
                 navIn: nav.bottom <= win.bottom + 1 && nav.top >= win.top, innerOwn: inner.some(x => x.scrollHeight > x.clientHeight + 1),
                 report, same: report.includes('[마지막 실패]') && report.includes('(위 체크포인트 실패와 같은 실패)'),
-                once: report.split('"new7" (Lantern 7)').length - 1 };
+                once: report.split('"new7" (Kite 7)').length - 1 };
         });
         ok(r.errs === 1 && r.chip.includes('실패 1'), `11. (${w}px) 같은 실패는 오류 상자 하나만 (상자 ${r.errs})`);
         ok(r.scrolls && r.moreH <= r.vh * 0.35 && r.navIn && !r.innerOwn, `11. (${w}px) 펼친 칸은 한 번에 스크롤, 탭은 창 안 (높이 ${r.moreH}/${r.vh}, 탭 ${r.navIn}, 안쪽 따로 스크롤 ${r.innerOwn})`);
         ok(r.same && r.once === 1, `11. (${w}px) 결과 복사에도 같은 오류 줄은 한 번만 (${r.once}번)`);
         await big.close();
+    }
+    // 12. (v0.7.7-a2, real use) a reply with one point under the wrong scene is saved on the first request, the point in its scene
+    {
+        const mv = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        mv.on('pageerror', e => { console.log('PAGE ERROR', e.message); failures++; });
+        await mv.goto(`http://localhost:${srv.address().port}/`); await mv.waitForFunction(() => !!globalThis.__savePoint && __savePoint.vault.ready); await mv.evaluate(() => M.opened());
+        r = await mv.evaluate(async () => {
+            M.settings.savePoint.check = false; M.add(10);
+            M.tweak = (data, { msgs }) => {
+                const n = msgs.map(m => m.n), mid = n[Math.floor(n.length / 2)], t = data.scenes[0];
+                const a = { ...t, ended: true, points: [{ text: 'They met at the gate.', kind: 'moment', key: false, msgs: [n[0]] },
+                    { text: 'They shared tea later.', kind: 'moment', key: true, msgs: [mid + 1] }] };
+                const b = { ...t, scene: 'new', start: mid, title: 'Later', points: [{ text: 'They sat down.', kind: 'moment', key: false, msgs: [mid] }] };
+                delete b.time; delete a.time;
+                data.scenes = [a, b];
+            };
+            const before = M.calls.length;
+            await __savePoint.summarize();
+            M.tweak = null;
+            const st = __savePoint.state();
+            return { calls: M.calls.length - before, last: st.lastIndex, n: M.chat.length, fix: __savePoint.ui.lastFix?.text || '', err: __savePoint.ui.lastError?.detail || null,
+                scenes: st.mem.scenes.map(sc => sc.segs.flatMap(g => g.points.map(p => p.text))) };
+        });
+        ok(r.calls === 1 && r.last === r.n - 1 && !r.err, `12. 장면을 잘못 단 요약 줄이 있어도 재요청 없이 저장 (요청 ${r.calls}, 기록 ${r.last + 1}/${r.n})`);
+        ok(JSON.stringify(r.scenes) === JSON.stringify([['They met at the gate.'], ['They sat down.', 'They shared tea later.']]) && r.fix.includes('요약 1줄을 그 장면으로 옮겼어요'),
+            `12. 그 줄은 근거 메시지의 장면으로 · 자동 보정 줄에 표시 (${JSON.stringify(r.scenes)} / ${r.fix})`);
+        await mv.close();
     }
     await browser.close(); srv.close();
     console.log(failures ? `${failures} FAILED` : 'ALL PASS'); process.exit(failures ? 1 : 0);

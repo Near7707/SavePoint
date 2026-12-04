@@ -161,14 +161,17 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     });
     await page.click('.sp-checks > summary');
     await page.click('.sp-err > summary');
-    const scrollInfo = () => ev(() => [...document.querySelectorAll('.sp-hud .sp-scroll')].map(e => ({ sh: e.scrollHeight, ch: e.clientHeight, inView: e.getBoundingClientRect().bottom <= window.innerHeight + 1 })));
+    // v0.7.7-a1: the open status part scrolls as one block (height capped), and the lists inside it no longer scroll on their own.
+    const scrollInfo = () => ev(() => ({ lists: [...document.querySelectorAll('.sp-hud .sp-scroll')].map(e => ({ sh: e.scrollHeight, ch: e.clientHeight })),
+        more: (e => ({ sh: e.scrollHeight, ch: e.clientHeight }))(document.querySelector('.sp-hud-more')) }));
     let sc = await scrollInfo();
-    ok(sc.length === 2 && sc.every(x => x.sh > x.ch && x.ch > 50), `9. 두 목록 모두 높이 제한 + 안에서 스크롤 (${sc.map(x => x.ch + '/' + x.sh).join(', ')})`);
+    ok(sc.lists.length === 2 && sc.lists.every(x => x.sh <= x.ch + 1) && sc.more.sh > sc.more.ch && sc.more.ch > 50,
+        `9. 두 목록은 펼친 칸 안에서 함께 스크롤 (칸 ${sc.more.ch}/${sc.more.sh}, 목록 ${sc.lists.map(x => x.ch + '/' + x.sh).join(', ')})`);
     const box = await page.locator('.sp-checks .sp-scroll').boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width / 2, Math.max(box.y + 10, Math.min(box.y + box.height / 2, 300)));
     await page.mouse.wheel(0, 400);
     await page.waitForTimeout(200);
-    ok((await ev(() => document.querySelector('.sp-checks .sp-scroll').scrollTop)) > 100, '9. 경고 목록이 실제로 아래로 내려감');
+    ok((await ev(() => document.querySelector('.sp-hud-more').scrollTop)) > 100, '9. 경고 목록 위에서 굴리면 펼친 칸이 실제로 아래로 내려감');
     r = await ev(() => $('.sp-err li').map((i, e) => e.textContent).get());
     ok(r[0].includes('"Mara" ×15') && r[0].includes('"Theo" ×15') && r.length === 26, `9. 같은 이름 오류는 한 줄로 묶음 (${r.length}줄)`);
     await ev(() => __savePoint.render(true));
