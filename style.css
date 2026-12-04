@@ -715,6 +715,10 @@ label.sp-has-reset { position: relative; padding-right: 30px; }
 .sp-hud-chip.sp-alerting { border-color: var(--sp-danger); color: var(--sp-danger); font-weight: 700; }
 .sp-hud-caret { flex: 0 0 auto; }
 .sp-hud-folded .sp-hud-more { display: none; }
+/* v0.7.7-a1 (real use: long failure details pushed the tabs out of a PC window and nothing scrolled): the open part scrolls
+   as one block, and the boxes inside it do not scroll on their own. */
+.sp-hud-more { max-height: 34vh; max-height: 34dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.sp-hud-more .sp-scroll, .sp-hud-more .sp-keeplist .sp-scroll { max-height: none; overflow-y: visible; }
 
 /* v0.6.24: 진저브레드 하우스 (크리스마스) */
 .sp-window[data-theme="gingerbread"] { --sp-bg: #fff8ee; --sp-panel: #fffdf8; --sp-panel2: #f8ead6; --sp-fg: #4b2e1c; --sp-dim: #9a7558; --sp-accent: #c4362f; --sp-accent-fg: #fff;

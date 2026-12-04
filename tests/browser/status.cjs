@@ -139,6 +139,7 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     r = await twice.evaluate(() => ({ a: __savePoint.state().autoFail, b: __savePoint.ui.lastError, chip: $('.sp-hud-chip').text() }));
     ok(r.a.at === r.b.at && r.a.failureId && r.b.failureId && r.a.failureId !== r.b.failureId && r.chip.includes('실패 2'),
         '9. 같은 시각의 별개 실패는 고유 ID로 구분해 2건 표시');
+    ok((await twice.evaluate(() => $('.sp-err').length)) === 2, '9. 별개 실패면 체크포인트 실패·마지막 실패 상자 둘 다 (v0.7.7-a1)');
     // Long warning lines wrap so the token count cannot push failures out of view.
     const themes = await twice.evaluate(() => [...document.querySelectorAll('#sp_settings [data-set="theme"] option')].map(x => x.value));
     const clipped = [];
@@ -157,6 +158,39 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
         }
     }
     ok(themes.length > 0 && !clipped.length, `10. 접힌 상태에서도 토큰·실패 표시·화살표가 잘리지 않음 (${themes.length}개 테마·360/390/1100px): ${clipped.join(', ') || '정상'}`);
+
+    // 11. (v0.7.7-a1, real use) a checkpoint failure with many error lines: its errors are shown once, the open status
+    // part scrolls as one block, and the tabs stay in the window (PC and phone width).
+    for (const [w, h] of [[1200, 780], [390, 844]]) {
+        const big = await browser.newPage({ viewport: { width: w, height: h } });
+        big.on('pageerror', e => { console.log('PAGE ERROR', e.message); failures++; });
+        await big.goto(`http://localhost:${srv.address().port}/`); await big.waitForFunction(() => !!globalThis.__savePoint && __savePoint.vault.ready); await big.evaluate(() => M.opened());
+        r = await big.evaluate(async () => {
+            M.settings.savePoint.check = false; M.add(21); M.badJson = true;
+            await __savePoint.autoCollect();
+            const st = __savePoint.state();
+            const lines = Array.from({ length: 30 }, (_, i) => `changes[${i}] ("A long made-up record text that keeps going for a while").who[1] "new${i}" (Lantern ${i}) is a item, but must be a person. Only people can be listed here.`);
+            st.autoFail.detail.push(...lines); __savePoint.ui.lastError.detail.push(...lines); __savePoint.adoptPage();
+            M.settings.savePoint.hudOpen = true;
+            if (!__savePoint.ui.open) document.querySelector('#sp_open').click();
+            __savePoint.ui.savesOpen.set('hud-autofail', true); __savePoint.ui.savesOpen.set('hud-err', true);
+            __savePoint.render(true);
+            await new Promise(r => setTimeout(r, 100));
+            const more = document.querySelector('#sp_overlay .sp-hud-more'), win = document.querySelector('#sp_overlay .sp-window').getBoundingClientRect();
+            const nav = document.querySelector('#sp_overlay .sp-tab-nav').getBoundingClientRect();
+            const inner = [...more.querySelectorAll('.sp-scroll')];
+            const report = __savePoint.reportText(st);
+            return { errs: document.querySelectorAll('#sp_overlay .sp-err').length, chip: $('.sp-hud-chip').text(),
+                scrolls: more.scrollHeight > more.clientHeight + 1, moreH: more.clientHeight, vh: innerHeight,
+                navIn: nav.bottom <= win.bottom + 1 && nav.top >= win.top, innerOwn: inner.some(x => x.scrollHeight > x.clientHeight + 1),
+                report, same: report.includes('[마지막 실패]') && report.includes('(위 체크포인트 실패와 같은 실패)'),
+                once: report.split('"new7" (Lantern 7)').length - 1 };
+        });
+        ok(r.errs === 1 && r.chip.includes('실패 1'), `11. (${w}px) 같은 실패는 오류 상자 하나만 (상자 ${r.errs})`);
+        ok(r.scrolls && r.moreH <= r.vh * 0.35 && r.navIn && !r.innerOwn, `11. (${w}px) 펼친 칸은 한 번에 스크롤, 탭은 창 안 (높이 ${r.moreH}/${r.vh}, 탭 ${r.navIn}, 안쪽 따로 스크롤 ${r.innerOwn})`);
+        ok(r.same && r.once === 1, `11. (${w}px) 결과 복사에도 같은 오류 줄은 한 번만 (${r.once}번)`);
+        await big.close();
+    }
     await browser.close(); srv.close();
     console.log(failures ? `${failures} FAILED` : 'ALL PASS'); process.exit(failures ? 1 : 0);
 })();

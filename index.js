@@ -31,7 +31,7 @@ const KEEP_KEY = 'savepointKeep';
 // a value made for that one release. SillyTavern's own save takes it to the file; a later read that finds the same value on the same
 // message knows the file's "not hidden" is this release (not another device's), see releasedOf.
 const LIVE_KEY = 'savepointLive';
-const VERSION = '0.7.6';
+const VERSION = '0.7.7-a1';
 
 const ctx = () => SillyTavern.getContext();
 const clone = v => structuredClone(v);
@@ -5247,7 +5247,12 @@ function reportText(st) {
     if (st?.autoFail) out.push('', '[체크포인트 실패 · 수집]', ...autoFailLines(st.autoFail).map(l => `- ${l}`));
     if (ui.lastError) {
         out.push('', `[마지막 실패] ${ui.lastError.range} · ${new Date(ui.lastError.at).toLocaleString()}`);
-        for (const d of groupErrors(ui.lastError.detail)) out.push(`- ${d}`);
+        // v0.7.7-a1: the same failure as the checkpoint failure above writes only the lines that one does not already have
+        // (it keeps 40 lines of 300 characters at most).
+        const shown = sameAutoFail(st) ? new Set([...(st.autoFail.tries || []).map(t => String(t)), ...(st.autoFail.detail || [])]) : null;
+        const lines = groupErrors(ui.lastError.detail).filter(d => !shown?.has(String(d).slice(0, 300)));
+        if (shown) out.push(lines.length ? '- (위 체크포인트 실패와 같은 실패 · 위에 다 못 담긴 줄만)' : '- (위 체크포인트 실패와 같은 실패)');
+        for (const d of lines) out.push(`- ${d}`);
         if (ui.lastError.requestNote) out.push(ui.lastError.requestNote);
         if (ui.lastError.request?.length) out.push(requestHeading(ui.lastError.requestOk), ...ui.lastError.request.map(l => `  ${l}`));
     }
@@ -7440,12 +7445,14 @@ function hudHtml(st) {
     const attemptAt = st?.autoAttemptAt || st?.autoLast?.at;
     const autoLast = attemptAt ? `<span class="${st.autoFail ? 'sp-warn' : 'sp-dim'}">마지막 자동 저장 시도 ${new Date(attemptAt).toLocaleTimeString()} · ${esc(ui.run?.auto ? '체크포인트 저장 중…' : st.autoAttemptAt && (!st.autoLast || st.autoLast.at < st.autoAttemptAt) ? '이번 시도 결과 없음 또는 중단됨 · 다음 간격에 다시' : st.autoLast?.result || '결과 대기')}</span>` : '';
     const lastRecord = st?.lastRecord ? `<span class="sp-dim">마지막 저장 ${new Date(st.lastRecord.at).toLocaleTimeString()} · ${st.lastRecord.kind === 'supplement' ? '루팅 보충 ' : ''}#${st.lastRecord.from}–#${st.lastRecord.to}${st.lastRecord.supplement ? ` · 루팅 보충 #${st.lastRecord.supplement.from}–#${st.lastRecord.supplement.to}` : ''}</span>` : st?.lastIndex >= 0 ? `<span class="sp-dim">마지막 저장 · 시각 정보 없음 · #0–#${st.lastIndex}</span>` : '<span class="sp-dim">마지막 저장 없음</span>';
-    const err = ui.lastError ? `<details class="sp-err" data-group="hud-err" ${ui.savesOpen.get('hud-err') ? 'open' : ''}><summary>마지막 실패 ${esc(ui.lastError.range)} — 자세히</summary><ul class="sp-scroll">${groupErrors(ui.lastError.detail).map(d => `<li>${esc(d)}</li>`).join('')}</ul></details>` : '';
+    // v0.7.7-a1 (real use: on PC the open status area grew past the window with the same errors twice): when the last
+    // failure is the checkpoint failure shown above, its box is left out (the checkpoint box has the same lines).
+    const err = ui.lastError && !sameAutoFail(st) ? `<details class="sp-err" data-group="hud-err" ${ui.savesOpen.get('hud-err') ? 'open' : ''}><summary>마지막 실패 ${esc(ui.lastError.range)} — 자세히</summary><ul class="sp-scroll">${groupErrors(ui.lastError.detail).map(d => `<li>${esc(d)}</li>`).join('')}</ul></details>` : '';
     // Folded by default on narrow screens: one status line stands for the rest, and turns to a warning
     // colour when something failed or needs checking, so a folded panel never hides a problem.
     const openHud = hudOpen();
     // A checkpoint failure is also the last failure; the same one is counted once.
-    const sameFailure = st?.autoFail?.failureId && st.autoFail.failureId === ui.lastError?.failureId;
+    const sameFailure = sameAutoFail(st);
     const fails = (st?.autoFail ? 1 : 0) + (ui.lastError && !sameFailure ? 1 : 0), lootFails = (st?.lootQueue || []).filter(x => x.error?.startsWith('반영 실패')).length;
     const issues = st?.check && st.check.status !== 'running' && settings().check ? st.check.status === 'failed' ? 1 : st.check.issues.filter(x => !x.ignored && !x.fixed).length : 0;
     const interrupted = interruptedNote(st);
@@ -7485,6 +7492,8 @@ function hudHtml(st) {
 }
 // Whether the details under the status line are shown: the user's last choice, else open on wide
 // screens and folded on phones.
+// A checkpoint failure is also the last failure (same failureId).
+function sameAutoFail(st) { return !!(st?.autoFail?.failureId && st.autoFail.failureId === ui.lastError?.failureId); }
 function hudOpen() {
     if (ui.revealFailure) return true;
     // v0.6.57: editing from a check folds the status area for a while (the saved choice is untouched).
