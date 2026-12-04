@@ -455,8 +455,9 @@ export function normalizeResult(data, { mem, chunk } = {}) {
     // same reply): such a point is moved to the scene whose messages it cites, when every message it cites is in that one scene
     // of this reply. The scenes split the batch without overlap, so the place is settled by the reply itself. Nothing is moved
     // when the starts are not all clean, when the cited messages spread over scenes or lie outside every scene, or when moving
-    // would leave its scene with no point (then the scene's bounds, not the point, are likely wrong). A point whose text is
-    // already in that scene is not written twice: the one there keeps both points' messages and is key if either was.
+    // would leave its scene with no point (then the scene's bounds, not the point, are likely wrong). The point is only moved,
+    // never merged with a point of the same text there (v0.7.7-a3, GPT review of a2: merging dropped the other point's
+    // evidence when it was misplaced too, and the moved point's loot ids); a same text twice in one scene is kept as written.
     if (chunk && Array.isArray(chunk.indices) && scenes.length > 1 && scenes.every(wellFormed)) {
         const num = v => (typeof v === 'string' && /^#?\d+$/.test(v.trim()) ? Number(v.trim().replace('#', '')) : v);
         const starts = scenes.map((sc, i) => (i === 0 ? chunk.from : num(sc.start)));
@@ -474,16 +475,10 @@ export function normalizeResult(data, { mem, chunk } = {}) {
                     const to = scenes.findIndex((_, k) => nums.every(m => inside(m, k)));
                     if (to < 0 || sc.points.length < 2) continue;
                     const dest = scenes[to].points;
-                    const same = dest.find(q => plain(q) && str(q.text) && norm(q.text) === norm(p.text));
-                    if (same) {
-                        if (Array.isArray(same.msgs)) same.msgs = [...new Set([...same.msgs, ...p.msgs])];
-                        if (p.key === true) same.key = true;
-                    } else {
-                        const at = dest.findIndex(q => cites(q).length && first(q) > first(p));
-                        dest.splice(at < 0 ? dest.length : at, 0, p);
-                    }
+                    const at = dest.findIndex(q => cites(q).length && first(q) > first(p));
+                    dest.splice(at < 0 ? dest.length : at, 0, p);
                     sc.points.splice(j, 1); j--;
-                    notes.push(`point:${i + 1}>${to + 1}${same ? ':same' : ''}`);
+                    notes.push(`point:${i + 1}>${to + 1}`);
                 }
             }
         }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { attachLoot } from '../loot.js';
 import { emptyMem, normalizeResult, validateResult, applyResult, groupErrors, declareUnknownNames, onlyUnknownNames, declaredCopy } from '../core.js';
 
 const chunkOf = (from, to) => ({ from, to, indices: Array.from({ length: to - from + 1 }, (_, i) => from + i), text: '' });
@@ -40,10 +41,10 @@ test('a point keeps only message numbers inside its own scene; one with none ins
     ] };
     const notes = normalizeResult(data, { mem, chunk: chunkOf(50, 56) });
     assert.deepEqual(data.scenes[0].points[0].msgs, [52, 53]);
-    // before v0.7.7-a2 the second point stayed and was rejected; now it is the same text as one in scene B: written once
+    // before v0.7.7-a2 the second point stayed and was rejected; now it goes to scene B (a3: kept as written, not merged)
     assert.equal(data.scenes[0].points.length, 1);
-    assert.deepEqual(data.scenes[1].points.map(p => [p.text, p.msgs]), [['tea', [55]]]);
-    assert.ok(notes.includes('point:1>2:same'));
+    assert.deepEqual(data.scenes[1].points.map(p => [p.text, p.msgs]), [['tea', [55]], ['tea', [55]]]);
+    assert.ok(notes.includes('point:1>2'));
     assert.deepEqual(validateResult(data, { mem, chunk: chunkOf(50, 56) }), []);
     const { mem: next } = applyResult(mem, data, chunkOf(50, 56));
     assert.equal(next.scenes[0].segs[0].points.length, 1);
@@ -201,15 +202,25 @@ test('(a2) nothing is moved when the place is not settled; the reply is asked ag
         assert.equal(d.scenes[0].points.length, 2);
     }
 });
-test('(a2) the same point already in that scene is written once, keeping both evidence and key', () => {
-    const p = { text: 'Tea  was poured.', kind: 'moment', key: true, msgs: ['#55'] };
-    const data = twoScenes([pt('door', [50]), p], [{ text: 'tea was poured.', kind: 'moment', key: false, msgs: [56] }]);
-    const notes = normalizeResult(data, { mem: emptyMem(), chunk: chunkOf(50, 56) });
-    assert.ok(notes.includes('point:1>2:same'));
-    assert.equal(data.scenes[1].points.length, 1);
-    assert.equal(data.scenes[1].points[0].key, true);
-    assert.deepEqual(data.scenes[1].points[0].msgs.map(String).sort(), ['#55', '56']);
-    assert.deepEqual(validateResult(data, { mem: emptyMem(), chunk: chunkOf(50, 56) }), []);
+test('(a3) a point of the same text there is not merged: both points and their fields stay (GPT review of a2)', () => {
+    // swapped evidence: each goes to its own scene, nothing is cut away
+    let d = twoScenes([pt('door', [50]), pt('They had tea together.', [56])], [pt('lamp', [54]), pt('They had tea together.', [51])]);
+    let notes = normalizeResult(d, { mem: emptyMem(), chunk: chunkOf(50, 56) });
+    assert.deepEqual(notes.filter(n => n.startsWith('point:')), ['point:1>2', 'point:2>1']);
+    assert.deepEqual(d.scenes.map(s => s.points.map(p => [p.text, p.msgs])),
+        [[['door', [50]], ['They had tea together.', [51]]], [['lamp', [54]], ['They had tea together.', [56]]]]);
+    assert.deepEqual(validateResult(d, { mem: emptyMem(), chunk: chunkOf(50, 56) }), []);
+    // the moved point keeps its own fields (loot ids, key) next to a same-text point
+    const moved = { text: 'Tea was poured.', kind: 'moment', key: true, msgs: [55], lootIds: ['L1'] };
+    d = twoScenes([pt('door', [50]), moved], [{ text: 'tea was poured.', kind: 'moment', key: false, msgs: [56] }]);
+    notes = normalizeResult(d, { mem: emptyMem(), chunk: chunkOf(50, 56) });
+    assert.ok(notes.includes('point:1>2'));
+    assert.equal(d.scenes[1].points.length, 2);
+    assert.equal(d.scenes[1].points[0], moved);
+    assert.deepEqual([moved.lootIds, moved.key, moved.msgs], [['L1'], true, [55]]);
+    assert.deepEqual(validateResult(d, { mem: emptyMem(), chunk: chunkOf(50, 56) }), []);
+    const used = attachLoot(d, [{ id: 'L1', msg: 55, text: 'x' }]);
+    assert.ok(used.has('L1') && moved.loot?.length === 1 && [...used.why].length === 0);
 });
 test('(a2) the output format says a spirit or living object that acts on its own is a person', async () => {
     const { OUTPUT_FORMAT } = await import('../prompts.js');
