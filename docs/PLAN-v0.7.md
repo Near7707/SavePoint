@@ -350,7 +350,7 @@
   - **출시 (2026-12-05, 사용자 "합치자"):** 버전 이름만 `0.7.7` → `main`. 출시 전 브라우저 전체 70묶음 통과, 검사 모드 오류 0. Node 578: 575 통과 · 0 실패 · 3 건너뜀.
   - 결과 복사 모음(그 밖): 임시 번호 `new4` 선언 빠뜨림 1 · 인용문 불일치 1 · 번역문(`display_text`) 거절 1(+ 자동 브라우저 시험 2: 방 연 직후 #0, AI 답 25초 뒤 #13) → 더 모이면 판단. 🟡 재요청 안내가 `new4` 같은 번호 꼴도 "이름"으로 보고 그 이름으로 선언하라는 예시를 줌(지금은 자동 선언에서 번호 꼴을 빼서 저장되진 않음).
 - **v0.7.8 (브랜치 `v0.7.8`, `main` `1f17b6e`에서):** 번역문 칸(`display_text`) 때문에 저장이 거절되는 일 — 화면·파일 비교(`plain`)에서 화면 표시 전용 칸만 빼기. GPT 설계 요청(`docs/REVIEW-REQUEST.md`, `f449248`) → P2 하나(내 메시지 `display_text`는 실리태번 보내기 번역의 원문이라 비교 유지) 반영.
-  - **a1:** `guard.js` `SHOWN_ONLY`(`display_text`·`reasoning_display_text`)를 `plain`에서 뺌, `is_user === true` 메시지(그 스와이프 칸 포함)는 `reasoning_display_text`만. `full`·`fingerprint`는 그대로. 새 브라우저 묶음 `translate.cjs`, `b2b-race.cjs` 12, Node `guard.test.mjs` 셋.
+  - **a1:** `guard.js` `SHOWN_ONLY`(`display_text`·`reasoning_display_text`)를 `plain`에서 뺌, `is_user === true` 메시지(그 스와이프 칸 포함)는 `reasoning_display_text`만. `full`·`fingerprint`는 그대로. 새 브라우저 묶음 `translate.cjs`, `b2b-race.cjs` 12, Node `guard.test.mjs` 셋. GPT 코드 리뷰(`ca1daa3`): 지적 없음.
 - **나중에 따로:** 채팅 파일 속 예전 기억 사본 정리(지우면 구버전으로 못 돌아감), 지운 방 기억 보관, 재생성 경로의 안전한 차단 방법.
 
 ## 그 뒤: 채팅 파일 쓰기를 단계적으로 줄이기 (v0.6.83 리뷰 뒤 정함)
