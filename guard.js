@@ -6,6 +6,7 @@
 // metadata key SavePoint sends from the page (PAGE_KEYS) has the same value on the page. The page may have more (messages not saved
 // yet). SavePoint's own parts are left out of that comparison: its memory (chat metadata `module`),
 // its marks on messages and swipes (`own` keys in `extra`), and `is_system` (the hide state).
+// v0.7.8-a1: so is a translation's display (`SHOWN_ONLY`), except what the user typed on the user's own message.
 // After writing, the file is read again and compared with what was written.
 //
 // Messages and metadata values are compared as hashes of a canonical JSON (keys sorted, as JSON would
@@ -61,16 +62,25 @@ export function mediaShape(extra) {
     }
     return o;
 }
-// A message without SavePoint's parts.
+// v0.7.8-a1: what a translation shows instead of the text, kept on the message by SillyTavern's own Chat Translation
+// and by translation extensions that do not save the chat themselves. Left out of `plain`, so a page that has a translation
+// the file does not have yet (or the other way round) does not stop a write; a write sends the page's value, as
+// SillyTavern's own save does. On the user's own messages `display_text` stays compared: there SillyTavern's outgoing
+// translation keeps what the user typed (and `mes` holds the translation), which cannot be made again.
+export const SHOWN_ONLY = ['display_text', 'reasoning_display_text'];
+const SHOWN_ONLY_USER = ['reasoning_display_text'];
+// A message without SavePoint's parts (and without its translation display, see SHOWN_ONLY).
 function plain(m, own) {
     if (!m || typeof m !== 'object' || Array.isArray(m)) return m;
     const out = { ...m };
     delete out.is_system;
     if (out.extra && typeof out.extra === 'object' && !Array.isArray(out.extra)) out.extra = mediaShape(out.extra);
+    const shown = m.is_user === true ? SHOWN_ONLY_USER : SHOWN_ONLY;
     const strip = x => {
         if (!x || typeof x !== 'object' || Array.isArray(x)) return x;
         const e = { ...x };
         for (const k of own) delete e[k];
+        for (const k of shown) delete e[k];
         return Object.keys(e).length ? e : undefined;
     };
     out.extra = strip(out.extra);

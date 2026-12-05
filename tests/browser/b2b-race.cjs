@@ -673,6 +673,24 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
     ok(r.p.join() === 'true,true' && r.s.join() === 'true,true' && v11f.p === null && v11f.s === null,
         `11f. 다음 세이브가 다시 숨김 → 다른 탭 값 지움 (화면·서버) (${JSON.stringify({ r, v11f })})`);
 
+    // 12. v0.7.8-a1 (pair of 1): the same reset by another device while the page shows translations of hidden replies the chat file does not
+    // have (a translation extension that does not save the chat): the release is still seen — nothing sent, the page shows them too.
+    await ev(() => { toastr.log.length = 0; });
+    y = await fresh();
+    ok(y.page.length > 0 && y.page.join() === y.server.join(), `12. 준비 (${JSON.stringify(y)})`);
+    await ev(() => M.add(3));
+    await ev(() => { for (const m of M.chat) if (m.is_system && !m.is_user) { m.extra ||= {}; m.extra.display_text = 'Translated'; } });
+    y = await look();
+    const own12 = await ev(() => M.serverFiles[M.chatId].slice(1).map((m, i) => (m?.is_system && !m.extra?.savepointHidden ? i : -1)).filter(i => i >= 0).join());
+    await afterMem(2, RESET('other12'), { up: true });
+    await ev(() => { toastr.log.length = 0; return __savePoint.handle('run').catch(() => {}); });
+    await wait(3000);
+    x = await look();
+    r = { held: await said(/채팅 저장은 보류/), differs: await said(/화면과 달라요/) };
+    // The user's own hides (8, 9) stay, on the page and in the file.
+    ok(x.sp === y.sp && x.server.join() === own12 && x.page.join() === own12 && r.held > 0 && !r.differs && x.file === -1,
+        `12. (v0.7.8-a1) 화면에만 번역문 + 다른 기기 리셋 → 요청 0회, 풀린 숨김을 화면도 따름 (own=${own12} before=${JSON.stringify(y)} after=${JSON.stringify(x)} ${JSON.stringify(r)})`);
+
     console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
     await browser.close(); srv.close();
     process.exit(failures ? 1 : 0);

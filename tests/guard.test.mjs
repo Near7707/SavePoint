@@ -120,3 +120,55 @@ test('samePage can leave SavePoint\'s own marks out (a change waiting in the que
     assert.equal(samePage(a, snap({ x: 1 }, [msg(1)]), MOD, { plain: true }), false);
     assert.equal(samePage(a, snap({ x: 1 }, [msg(0), msg(1)]), MOD, { plain: true }), false);
 });
+
+// v0.7.8-a1: a translation's display (extra.display_text / reasoning_display_text) is not content, except what the
+// user typed, which SillyTavern's outgoing translation keeps in display_text of the user's own message.
+const umsg = (i, extra = {}) => ({ ...msg(i, extra), name: 'You', is_user: true });
+test('(v0.7.8-a1) a translation shown on a reply does not stop a write; the text, the user\'s original and the rest still do', () => {
+    const file = [msg(0), umsg(1), msg(2)];
+    const page = copy(file);
+    page[0].extra.display_text = 'Translated 0';
+    page[2].extra.reasoning_display_text = 'Translated thought';
+    page[2].swipe_info[0].extra.display_text = 'Translated swipe';
+    page[1].extra.reasoning_display_text = 'x';
+    assert.deepEqual(covers(snap({}, page), snap({}, file), MOD), { ok: true }, 'page has translations the file lacks');
+    assert.deepEqual(covers(snap({}, file), snap({}, page), MOD), { ok: true }, 'file has translations the page lacks');
+    const other = copy(page); other[0].extra.display_text = 'Another translation';
+    assert.deepEqual(covers(snap({}, page), snap({}, other), MOD), { ok: true }, 'two different translations');
+    assert.notEqual(snap({}, page).full[0], snap({}, file).full[0], 'the full hash still sees it');
+    assert.equal(samePage(snap({}, page), snap({}, file), MOD), false, 'samePage without plain still sees it');
+    assert.equal(samePage(snap({}, page), snap({}, file), MOD, { plain: true }), true);
+    // The user's own message: display_text is what they typed.
+    const typed = copy(file); typed[1].extra.display_text = 'what I typed';
+    assert.deepEqual(covers(snap({}, file), snap({}, typed), MOD), { ok: false, why: 'diff', at: 1 }, 'the file keeps an original the page lacks');
+    const typedSw = copy(file); typedSw[1].swipe_info[0].extra.display_text = 'what I typed';
+    assert.equal(covers(snap({}, file), snap({}, typedSw), MOD).why, 'diff', 'the same on its swipe');
+    const notUser = copy(file); notUser[1].is_user = 'yes'; const notUser2 = copy(notUser); notUser2[1].extra.display_text = 'x';
+    assert.equal(covers(snap({}, notUser), snap({}, notUser2), MOD).ok, true, 'only is_user === true counts as the user\'s message');
+    // The text itself, and the rest of extra, beside a translation.
+    const text = copy(page); text[0].mes += ' (edited)';
+    assert.equal(covers(snap({}, page), snap({}, text), MOD).why, 'diff');
+    const rest = copy(page); rest[2].swipe_info[0].extra.reasoning = 'r';
+    assert.equal(covers(snap({}, page), snap({}, rest), MOD).why, 'diff');
+});
+
+test('(v0.7.8-a1) a deletion elsewhere is still seen when the page only has a translation more', () => {
+    const list = Array.from({ length: 5 }, (_, i) => msg(i));
+    const seen = snap({}, list), file = snap({}, list.slice(0, 4));
+    const page = copy(list); page[4].extra.display_text = 'Translated 4'; page[1].extra.display_text = 'Translated 1';
+    assert.deepEqual(covers(snap({}, page), file, MOD, seen), { ok: false, why: 'gone', at: 4 });
+    const fresh = copy(page); fresh[4] = msg(99, { display_text: 'Translated 99' });
+    assert.equal(covers(snap({}, fresh), file, MOD, seen, 4).ok, true, 'deleted here down to that place: a new one');
+    assert.equal(covers(snap({}, fresh), file, MOD, seen).why, 'gone', 'not deleted here: still gone');
+});
+
+test('(v0.7.8-a1) SavePoint\'s hide and keep marks are read apart from a translation', () => {
+    const file = [msg(0), msg(1)], page = copy(file);
+    page[0].is_system = true; page[0].extra.savepointHidden = 1; page[0].extra.display_text = 'T0';
+    page[1].extra.savepointKeep = 1; page[1].extra.display_text = 'T1';
+    const s = snap({}, page);
+    assert.deepEqual(s.hid, [true, false]);
+    assert.deepEqual(s.sys, [true, false]);
+    assert.equal(s.plain[0], snap({}, file).plain[0]);
+    assert.notEqual(snapshot(null, [page[1]], OWN).full[0], snapshot(null, [file[1]], OWN).full[0]);
+});

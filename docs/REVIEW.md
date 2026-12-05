@@ -1,3 +1,27 @@
+# v0.7.8-a1 · 번역문 칸(`display_text`) 때문에 저장이 거절되던 일 (브랜치 `v0.7.8`)
+
+기준: `f449248`(설계 요청서). GPT 설계 리뷰: P1 없음 · P2 1 · P3 없음. 사용자 "시작해".
+
+| 지적 | 확인 | 처리 |
+|---|---|---|
+| P2 실리태번 보내기 번역은 `mes`를 번역문으로 바꾸고 사용자가 쓴 원문을 `display_text`에 둠 → 두 칸을 무조건 빼면 다른 기기의 원문을 화면 값으로 덮어 지울 수 있음 | 실리태번 `translate/index.js` `translateOutgoingMessage`에서 확인. 번역 확장(이 사례)은 기본값에서 사용자 메시지를 번역하지 않아 실제로 겪은 거절(#0 인사·AI 답)은 그대로 풀림 | 🟡 반영: `is_user === true`면 `display_text`는 비교 유지(스와이프 칸도), `reasoning_display_text`만 뺌 |
+| 다섯 질문(덮기·두 칸·확인창 `full`·`plain` 쓰는 다른 곳·요청 전 비교) | GPT 동의 | 그대로. 요청 전 비교는 안 함 |
+
+## 바뀐 것
+- `guard.js` `plain`: `SHOWN_ONLY = ['display_text', 'reasoning_display_text']`를 메시지 `extra`·`swipe_info[].extra`에서 뺌. 사용자 메시지는 `reasoning_display_text`만. `OWN_KEYS`와 따로(`own[0]`·`own[4]` 자리 그대로).
+- 영향: `covers`(쓰기 전 확인)·`samePage(plain)`·숨김 되찾기(`releasedOf`)·쓴 뒤 메시지별 확인·🔖 비교(`keepSame`). `full`(`writeResult`·`ownCopy`·`noAnswer`·확인창)과 `fingerprint`는 그대로.
+- 버전 `0.7.8-a1`.
+
+## ★ 특히 봐 줄 곳
+1. `releasedOf`·`keepSame`이 번역문만 다른 메시지를 "같은 메시지"로 보게 됨 → 다른 곳의 숨김·🔖 해제를 이제 따름(전에는 거절되거나 화면 흔적이 남았음). 이 방향이 맞는지.
+2. 사용자 메시지 판정은 `m.is_user === true`만(실리태번은 늘 불리언).
+
+## 검사와 망가뜨리기
+- Node `guard.test.mjs` 셋 추가(답 번역문·생각 번역문·스와이프 칸은 무시, 사용자 원문·본문·다른 `extra`는 `diff`, 번역문이 더 있어도 `gone`, 숨김·🔖 표시 따로 읽음). 고치기 전 코드에서 3개 실패.
+- 브라우저 새 묶음 `translate.cjs`(4단계)·`b2b-race.cjs` 12. 고치기 전 코드에서 `translate` 1·2·4, `b2b-race` 12 실패.
+- 망가뜨리기: 빼기 없앰 → Node 3 실패·`translate` 1·2·4 실패 / 사용자 예외 없앰 → Node 1 실패·`translate` 3 실패 / 스와이프 칸은 안 뺌 → Node 1 실패.
+- Node 전체 581: 578 통과 / 0 실패 / 3 건너뜀. 브라우저 전체 71묶음 통과(검사 모드 오류 0).
+
 # v0.7.7 · 브랜치 `v0.7.7`를 `main`에 합침
 
 기준: `bb44490`(a3 실제 확인 기록). 사용자 "합치자". 버전 이름만 `0.7.7-a3` → `0.7.7`. 코드는 a3와 같음. README 변경 기록·알려진 한계 한 묶음("요약 줄 옮기기·말하는 물건")·`LIMITS-detail.md` 맨 위(a2·a3)를 이때 적음. 출시 전 브라우저 전체 70묶음 통과, 검사 모드 오류 0. Node 578: 575 통과 · 0 실패 · 3 건너뜀.
